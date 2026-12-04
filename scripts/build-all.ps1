@@ -7,6 +7,14 @@ $root = Split-Path -Parent $PSScriptRoot
 $web = Join-Path $root 'apps\web'
 $static = Join-Path $root 'apps\api\src\main\resources\static'
 
+$pidFile = Join-Path $root 'logs\api.pid'
+if (Test-Path $pidFile) {
+    $apiPid = Get-Content $pidFile -ErrorAction SilentlyContinue
+    if ($apiPid -and (Get-Process -Id $apiPid -ErrorAction SilentlyContinue)) {
+        throw "OpsPilot API is running (PID $apiPid). Stop it before building so Maven can replace the jar: Stop-Process -Id $apiPid -Force"
+    }
+}
+
 Push-Location $web
 try {
     if (-not (Test-Path (Join-Path $web 'node_modules'))) {

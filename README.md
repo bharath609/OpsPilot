@@ -136,6 +136,9 @@ and SLA calculation. Decisions are recorded as ADRs in [docs/adr](docs/adr).
 
 ### Build everything (backend + embedded SPA)
 
+Stop a running API before rebuilding; the jar is locked while it runs. `build-all.ps1` aborts
+with the exact stop command if `logs/api.pid` points to a live process.
+
 ```powershell
 # Windows PowerShell, from the repository root
 .\scripts\build-all.ps1
