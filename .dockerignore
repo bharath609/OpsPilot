@@ -1,0 +1,13 @@
+.git
+.tools
+data
+logs
+**/target
+**/node_modules
+**/dist
+apps/api/src/main/resources/static
+.idea
+.vscode
+*.log
+.env
+.env.local

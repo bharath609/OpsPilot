@@ -1,0 +1,371 @@
+# OpsPilot
+
+OpsPilot is a tenant-aware enterprise IT service management (ITSM) application built as a
+modular monolith with a React SPA. It covers the operational core of an IT service desk:
+incidents and service requests, business-calendar SLA clocks, an auditable ticket lifecycle,
+a service catalogue, assets, change management with a CAB approval record, a knowledge base,
+notifications, and a hash-chained audit trail.
+
+> **Status:** portfolio-grade reference implementation. It is designed to demonstrate sound
+> service-design decisions and working end-to-end flows. It is **not** production-hardened:
+> OIDC/SSO, MFA, attachments, a Kafka consumer, and full operational hardening are explicitly
+> out of scope for this version. See [Known limitations](#known-limitations).
+
+---
+
+## Contents
+
+- [What works today](#what-works-today)
+- [Architecture](#architecture)
+- [Tech stack](#tech-stack)
+- [Quick start](#quick-start)
+- [Demo accounts](#demo-accounts)
+- [Configuration](#configuration)
+- [API and OpenAPI](#api-and-openapi)
+- [Tests](#tests)
+- [Project layout](#project-layout)
+- [Security posture](#security-posture)
+- [Known limitations](#known-limitations)
+- [Docker and PostgreSQL](#docker-and-postgresql)
+- [Further documentation](#further-documentation)
+
+---
+
+## What works today
+
+All of the following are implemented and exercised end to end (HTTP + UI):
+
+**Tenancy and access**
+- Strict tenant isolation. The tenant is taken from the signed JWT, never from request JSON;
+  cross-tenant identifiers return `404` so existence is not leaked.
+- Local authentication with Argon2id password hashes, short-lived JWT access tokens, and
+  rotating refresh tokens in an `HttpOnly`, `SameSite=Strict` cookie.
+- Role-based access control (`EMPLOYEE`, `AGENT`, `LEAD`, `APPROVER`, `ADMIN`) with
+  fine-grained permissions and `403` on missing permission.
+- User and team administration, team membership, and tenant profile view.
+
+**Ticketing**
+- Incidents and service requests with an impact × urgency priority matrix (P1–P4).
+- Full lifecycle: `NEW → TRIAGED/ASSIGNED → IN_PROGRESS → PENDING_* → RESOLVED → CLOSED`,
+  with enforced transitions and next-state hints.
+- Assignment to a user and/or team; major-incident flag and raise-major-incident action.
+- Requester and internal comments; employees only ever see their own tickets and public
+  comments.
+- Cursor-paginated search/filter by status, kind, priority, assignee, team, and free text.
+
+**SLA governance**
+- SLA policies per tenant, priority, and ticket kind, with response and resolution targets.
+- Business calendars (timezone, working days, working hours) and business-time calculation.
+- Live SLA clocks that report running/at-risk/breached/met states and remaining minutes.
+- Clocks pause while a ticket is `PENDING_REQUESTER` or `PENDING_VENDOR` and resume on progress.
+- Scheduled evaluation of at-risk/breached clocks, plus tenant dashboards and CSV export.
+
+**Service catalogue and knowledge**
+- Catalogue items with category, code, availability, and request-from-catalogue flow.
+- Knowledge articles with draft/published/archived states, revisions, and publish permissions.
+
+**Assets and change**
+- Asset register and models with lifecycle states, ownership, location, and purchase date.
+- Change requests with risk, schedule window, implementation/rollback plans, and CAB approvals.
+- Only users holding `APPROVER` or `ADMIN` can be assigned as approvers; decisions are recorded.
+
+**Cross-cutting**
+- Hash-chained, append-only audit trail (SHA-256, previous-hash linkage) for business actions.
+- Transactional outbox written in the same transaction as the business change; a relay drains
+  pending events (Kafka publishing is optional and off by default).
+- RFC 9457 `application/problem+json` errors with a stable `code` and `correlationId`.
+- Optimistic locking with JPA `@Version` and HTTP `ETag` / `If-Match` on ticket mutations.
+- Idempotency support for unsafe requests, correlation IDs, and structured logs.
+- OpenAPI 3 via springdoc (`/v3/api-docs`, `/swagger-ui.html`).
+- Responsive React SPA embedded in the Spring Boot jar for single-artifact deployment.
+
+---
+
+## Architecture
+
+OpsPilot is a **modular monolith**: one deployable, nine business modules with explicit
+published interfaces. Modules never reach into each other's repositories or entities; the
+composition root (`apps/api`) wires HTTP, security, persistence, scheduling, and seeding.
+
+```
+apps/api                  Spring Boot composition root, controllers, security, seed
+modules/common            errors, tenant/user context, pagination, outbox, clock
+modules/organization      tenants, teams, membership
+modules/identity          users, roles, permissions, auth, refresh tokens
+modules/audit             hash-chained audit log and query API
+modules/notification      per-user notification inbox
+modules/sla               policies, calendars, clocks, evaluation
+modules/ticketing         tickets, lifecycle, comments, catalogue, stats
+modules/knowledge         articles, revisions, publishing
+modules/assets            assets, models, change requests, CAB approvals
+apps/web                  React 19 + TypeScript + Vite SPA
+```
+
+See [docs/architecture.md](docs/architecture.md) for the request flow, data model, eventing,
+and SLA calculation. Decisions are recorded as ADRs in [docs/adr](docs/adr).
+
+---
+
+## Tech stack
+
+| Area | Choice |
+| --- | --- |
+| Language / runtime | Java 21 (Temurin) |
+| Framework | Spring Boot 3.5.16, Spring Security, Spring Data JPA |
+| Database / migrations | PostgreSQL 16 in production profile; H2 (PostgreSQL mode) locally; Flyway |
+| Auth | Argon2id (`spring-security-crypto` + BouncyCastle), JJWT 0.12.6 |
+| API docs | springdoc-openapi 2.8.6 |
+| Frontend | React 19, TypeScript, React Router 7, Vite 8 — hand-written CSS, no UI kit |
+| Build | Maven multi-module; npm for the SPA |
+| Tests | JUnit 5, Spring Boot Test, MockMvc/TestRestTemplate |
+
+---
+
+## Quick start
+
+### Prerequisites
+
+- JDK 21 and Maven 3.9+ on `PATH`, **or** use the bundled Windows bootstrap:
+
+  ```powershell
+  .\scripts\bootstrap-toolchain.ps1   # downloads Temurin JDK 21 + Maven into .tools
+  . .\scripts\env.ps1                 # sets JAVA_HOME/PATH for the current shell
+  ```
+
+- Node.js 22+ and npm for the SPA (only needed to rebuild the UI).
+
+### Build everything (backend + embedded SPA)
+
+```powershell
+# Windows PowerShell, from the repository root
+.\scripts\build-all.ps1
+java -jar apps\api\target\opspilot-api-0.1.0-SNAPSHOT.jar
+```
+
+```bash
+# macOS / Linux
+cd apps/web && npm ci && npm run build && cd ../..
+mkdir -p apps/api/src/main/resources/static
+cp -r apps/web/dist/* apps/api/src/main/resources/static/
+mvn -B -DskipTests package
+java -jar apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar
+```
+
+Open <http://localhost:8080>. On first start Flyway creates the schema and the demo seeder
+inserts two tenants, users, teams, calendars, SLA policies, tickets, assets, changes, and
+articles. The H2 file database lives under `./data/opspilot`.
+
+### Backend-only build (API on :8080, no UI)
+
+```powershell
+. .\scripts\env.ps1
+mvn -B -DskipTests package
+java -jar apps\api\target\opspilot-api-0.1.0-SNAPSHOT.jar
+```
+
+Swagger UI: <http://localhost:8080/swagger-ui.html> · OpenAPI JSON: `/v3/api-docs`
+
+### Frontend development (Vite on :5173, proxy to :8080)
+
+Start the API first, then:
+
+```bash
+cd apps/web
+npm install
+npm run dev
+```
+
+Vite proxies `/api` to `http://localhost:8080`. The backend allows the dev origin via
+`OPSPILOT_ALLOWED_ORIGINS` (default `http://localhost:5173`).
+
+### Reset the local database
+
+```powershell
+Stop-Process -Id (Get-Content .\logs\api.pid) -Force -ErrorAction SilentlyContinue
+Remove-Item -Recurse -Force .\data\opspilot
+```
+
+---
+
+## Demo accounts
+
+All demo users share the password **`Passw0rd!`**. Tenants are selected by slug at login.
+
+| Tenant | Slug | Email | Roles | Useful for |
+| --- | --- | --- | --- | --- |
+| Acme Corporation | `acme` | `admin@acme.test` | ADMIN | Everything, admin screens |
+| Acme Corporation | `acme` | `lead@acme.test` | LEAD | Assignment, CAB, audit, SLA management |
+| Acme Corporation | `acme` | `agent@acme.test` | AGENT | Working tickets, assets, changes |
+| Acme Corporation | `acme` | `agent2@acme.test` | AGENT | Second agent for assignment tests |
+| Acme Corporation | `acme` | `employee@acme.test` | EMPLOYEE | Employee-scoped view |
+| Acme Corporation | `acme` | `employee2@acme.test` | EMPLOYEE | Isolation between employees |
+| Acme Corporation | `acme` | `approver@acme.test` | APPROVER | CAB decisions only |
+| Globex Industries | `globex` | `admin@globex.test` | ADMIN | Second-tenant isolation |
+| Globex Industries | `globex` | `employee@globex.test` | EMPLOYEE | Cross-tenant 404 checks |
+
+The login page also exposes one-click chips for these accounts.
+
+---
+
+## Configuration
+
+Environment variables override `application.yml`:
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `OPSPILOT_DB_URL` | H2 file URL | JDBC URL |
+| `OPSPILOT_DB_USER` / `OPSPILOT_DB_PASSWORD` | `sa` / empty | Database credentials |
+| `OPSPILOT_DB_DRIVER` | `org.h2.Driver` | JDBC driver class |
+| `SPRING_PROFILES_ACTIVE` | *(none)* | Set to `postgres` for PostgreSQL |
+| `OPSPILOT_JWT_SECRET` | local dev key | HMAC signing key — **must** be replaced outside local dev |
+| `OPSPILOT_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
+| `OPSPILOT_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins |
+| `OPSPILOT_SEED` | `true` | Run the idempotent demo seeder |
+| `OPSPILOT_KAFKA_ENABLED` | `false` | Publish outbox events to Kafka when enabled |
+| `OPSPILOT_ACCESS_TTL` | `PT15M` | Access-token lifetime |
+
+SLA evaluation and outbox relay intervals are configurable under `opspilot.sla` and
+`opspilot.outbox` in `application.yml`.
+
+---
+
+## API and OpenAPI
+
+Base path: `/api/v1`. Authentication uses `Authorization: Bearer <accessToken>`; the refresh
+token is the `opspilot_rt` cookie scoped to `/api/v1/auth`.
+
+Representative endpoints:
+
+| Area | Endpoints |
+| --- | --- |
+| Auth | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET /auth/me` |
+| Tickets | `GET/POST /tickets`, `POST /incidents`, `POST /service-requests`, `GET /tickets/{id}`, `POST /tickets/{id}/assignments`, `/comments`, `/transitions`, `/resolve`, `/incidents/{id}/major-incident` |
+| Catalogue | `GET/POST /request-catalog` |
+| SLA | `GET/POST /sla-policies`, `PUT /sla-policies/{id}`, `GET /sla-calendars`, `GET /sla/clocks`, `GET /sla/stats` |
+| Reports | `GET /reports/dashboard`, `GET /reports/sla`, `GET /reports/sla/export` |
+| Assets | `GET/POST /assets`, `PATCH /assets/{id}`, `GET/POST /asset-models` |
+| Changes | `GET/POST /changes`, `POST /changes/{id}/submit`, `/approvals`, `/implement` |
+| Knowledge | `GET/POST /knowledge/articles`, `PUT /knowledge/articles/{id}`, `/publish`, `/archive`, `/revisions` |
+| Audit | `GET /audit-events` |
+| Notifications | `GET /notifications`, `GET /notifications/unread-count`, `POST /notifications/{id}/read` |
+| Admin | `GET/POST /users`, `GET/POST /teams`, `GET/POST /teams/{id}/members`, `GET /tenant` |
+
+Ticket mutations support optimistic concurrency:
+
+```http
+POST /api/v1/tickets/{id}/transitions
+If-Match: "3"
+Content-Type: application/json
+
+{ "status": "IN_PROGRESS", "note": "Started investigation" }
+```
+
+A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
+`"code": "conflict"`.
+
+---
+
+## Tests
+
+```powershell
+. .\scripts\env.ps1
+mvn -B test
+```
+
+The suite currently contains **19 tests**, all passing:
+
+- `BusinessCalendarCalculatorTest` — working-hour arithmetic, weekends, and time-zone edges.
+- `TicketingRulesTest` — impact × urgency priority derivation and lifecycle transition rules.
+- `ApiIntegrationTest` — full HTTP scenarios on a random port with an isolated in-memory H2
+  database: login/me, invalid-credential problem details, P1 creation with SLA clock,
+  assign → transition → resolve with `ETag`/`If-Match` and a stale-tag `409`, cross-tenant
+  `404`s, employee ticket scoping, and catalogue write authorization.
+
+---
+
+## Project layout
+
+```
+pom.xml                        Maven reactor (11 modules)
+scripts/
+  env.ps1                      Loads bundled JDK/Maven into the shell
+  bootstrap-toolchain.ps1      Downloads Temurin JDK 21 + Maven 3.9 into .tools
+  build-all.ps1                Build web → embed → package API jar
+apps/
+  api/                         Spring Boot application + Flyway + seed
+  web/                         React SPA (Vite)
+modules/
+  common/ organization/ identity/ audit/ notification/ sla/ ticketing/ knowledge/ assets/
+docs/
+  architecture.md
+  adr/                         Architecture decision records
+  security/threat-model.md
+  runbook.md
+platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
+.github/workflows/ci.yml       Build, test, package
+```
+
+---
+
+## Security posture
+
+Implemented:
+
+- Argon2id password hashing; passwords and refresh tokens are never stored in plaintext.
+- Refresh tokens are random 256-bit values, stored only as SHA-256 hashes, rotated on every
+  refresh, revoked on logout, and delivered in an `HttpOnly`/`SameSite=Strict` cookie.
+- JWT access tokens are short lived (15 minutes by default) and carry tenant and role claims.
+- Tenant scoping is enforced in repositories and service boundaries; context is cleared in a
+  `finally` block to avoid thread-pool leakage.
+- Permission checks at the controller/service boundary; front-end visibility is cosmetic only.
+- Audit entries are chained; a modified or deleted row breaks hash continuity.
+- RFC 9457 errors avoid stack traces; Actuator exposes only `health` and `info`.
+
+See [docs/security/threat-model.md](docs/security/threat-model.md) for assets, trust boundaries,
+and residual risks.
+
+---
+
+## Known limitations
+
+These are deliberate scope boundaries, not hidden failures:
+
+- **No OIDC/SSO or MFA.** Local credentials only. Enterprise SSO is a documented target.
+- **No attachments or email ingestion.** Ticket comments are text only.
+- **Outbox relay is in-process.** Events are persisted transactionally and drained by a
+  scheduled relay; a real Kafka consumer and dead-letter handling are not included.
+- **No production observability stack.** Logs and Actuator health are present; metrics,
+  tracing, and dashboards are not configured.
+- **No horizontal-scaling tuning.** The outbox relay and SLA evaluator assume a single writer;
+  running multiple replicas requires leader election or partitioning.
+- **H2 file database locally.** PostgreSQL is supported via the `postgres` profile and compose,
+  but has not been load-tested.
+- **No full-text search engine.** Ticket search is a bounded database query.
+- **Front-end tests are not included.** The SPA is type-checked and production-built in CI.
+- **No rate limiting or WAF.** Put a gateway in front for internet-facing deployment.
+- **Demo data is enabled by default locally.** Set `OPSPILOT_SEED=false` outside demos.
+
+---
+
+## Docker and PostgreSQL
+
+```bash
+docker compose -f platform/docker/compose.yaml up --build
+```
+
+This starts PostgreSQL 16 and the API on <http://localhost:8080> with the `postgres` profile,
+Flyway migrations, and the demo seed. Override `OPSPILOT_JWT_SECRET` and
+`OPSPILOT_COOKIE_SECURE` before using it anywhere real.
+
+---
+
+## Further documentation
+
+- [Architecture and request flow](docs/architecture.md)
+- [API guide](docs/api.md)
+- [Threat model](docs/security/threat-model.md)
+- [Runbook](docs/runbook.md)
+- ADRs: [modular monolith](docs/adr/0001-modular-monolith.md) ·
+  [tenant isolation](docs/adr/0002-shared-schema-tenant-isolation.md) ·
+  [transactional outbox](docs/adr/0003-transactional-outbox.md) ·
+  [token strategy](docs/adr/0004-access-and-refresh-tokens.md)

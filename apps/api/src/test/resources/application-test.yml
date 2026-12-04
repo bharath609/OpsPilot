@@ -1,0 +1,35 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:opspilot-test;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+    driver-class-name: org.h2.Driver
+  jpa:
+    hibernate:
+      ddl-auto: none
+    open-in-view: false
+  flyway:
+    enabled: true
+    clean-disabled: false
+
+opspilot:
+  jwt:
+    secret: opspilot-test-signing-key-that-is-long-enough-for-hmac-sha256
+    access-ttl: PT15M
+  auth:
+    cookie-secure: false
+  seed:
+    enabled: true
+  kafka:
+    enabled: false
+  outbox:
+    relay-ms: 3600000
+    initial-delay-ms: 3600000
+  sla:
+    evaluate-ms: 3600000
+    initial-delay-ms: 3600000
+
+logging:
+  level:
+    root: WARN
+    com.opspilot: INFO

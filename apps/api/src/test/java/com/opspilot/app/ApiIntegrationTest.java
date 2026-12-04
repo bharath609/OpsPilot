@@ -1,0 +1,226 @@
+package com.opspilot.app;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.http.HttpEntity;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.test.context.ActiveProfiles;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * End-to-end HTTP tests against the seeded demo tenants. These exercise the
+ * security filter chain, tenant isolation, RBAC, SLA clock creation, and the
+ * ETag/optimistic-locking contract.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("test")
+class ApiIntegrationTest {
+
+    private static final String PASSWORD = "Passw0rd!";
+
+    @Autowired
+    private TestRestTemplate rest;
+
+    @Autowired
+    private ObjectMapper json;
+
+    @Test
+    void loginReturnsAccessTokenAndProfile() {
+        JsonNode login = login("acme", "admin@acme.test");
+        assertFalse(login.get("accessToken").asText().isBlank());
+        assertEquals("admin@acme.test", login.at("/user/email").asText());
+        assertEquals("acme", login.at("/user/tenantSlug").asText());
+        assertTrue(login.at("/user/roles").toString().contains("ADMIN"));
+
+        ResponseEntity<JsonNode> me = get("/api/v1/auth/me", login.get("accessToken").asText());
+        assertEquals(HttpStatus.OK, me.getStatusCode());
+        assertEquals("Avery Admin", me.getBody().get("displayName").asText());
+    }
+
+    @Test
+    void invalidCredentialsReturnProblemDetails() {
+        ResponseEntity<JsonNode> response = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "admin@acme.test", "password", "wrong-password"));
+        assertEquals(HttpStatus.UNAUTHORIZED, response.getStatusCode());
+        assertEquals("unauthorized", response.getBody().get("code").asText());
+        assertEquals("about:blank", response.getBody().get("type").asText());
+        assertNotNull(response.getBody().get("correlationId"));
+    }
+
+    @Test
+    void employeeCreatesPriorityOneIncidentWithSlaClock() {
+        String token = login("acme", "employee@acme.test").get("accessToken").asText();
+        ResponseEntity<JsonNode> created = post("/api/v1/incidents", token, null, Map.of(
+                "kind", "INCIDENT",
+                "summary", "Production checkout latency spike",
+                "description", "Checkout requests are timing out for all customers.",
+                "impact", "HIGH",
+                "urgency", "HIGH"));
+
+        assertEquals(HttpStatus.OK, created.getStatusCode());
+        JsonNode ticket = created.getBody();
+        assertEquals("P1", ticket.get("priority").asText());
+        assertEquals("NEW", ticket.get("status").asText());
+        assertEquals(0, ticket.get("version").asLong());
+        assertEquals("\"0\"", created.getHeaders().getETag());
+        assertNotNull(ticket.get("sla"));
+        assertEquals("P1 - Critical", ticket.at("/sla/policyName").asText());
+        assertNotNull(ticket.at("/sla/resolutionDueAt").asText());
+    }
+
+    @Test
+    void assignmentsAndTransitionsHonourEtagVersions() {
+        String employeeToken = login("acme", "employee@acme.test").get("accessToken").asText();
+        JsonNode agentLogin = login("acme", "agent@acme.test");
+        String agentToken = agentLogin.get("accessToken").asText();
+        UUID agentId = UUID.fromString(agentLogin.at("/user/id").asText());
+
+        ResponseEntity<JsonNode> created = post("/api/v1/incidents", employeeToken, null, Map.of(
+                "kind", "INCIDENT",
+                "summary", "VPN keeps dropping during calls",
+                "description", "The VPN client reconnects every few minutes.",
+                "impact", "HIGH",
+                "urgency", "MEDIUM"));
+        UUID ticketId = UUID.fromString(created.getBody().get("id").asText());
+        assertEquals("\"0\"", created.getHeaders().getETag());
+
+        ResponseEntity<JsonNode> beforeAssignment = get("/api/v1/tickets/" + ticketId, agentToken);
+        assertEquals(HttpStatus.OK, beforeAssignment.getStatusCode());
+        assertFalse(beforeAssignment.getBody().get("nextStates").toString().contains("IN_PROGRESS"),
+                "an unassigned ticket must not advertise IN_PROGRESS");
+        assertFalse(beforeAssignment.getBody().get("nextStates").toString().contains("ASSIGNED"));
+
+        ResponseEntity<JsonNode> premature = post("/api/v1/tickets/" + ticketId + "/transitions",
+                agentToken, "\"0\"", Map.of("status", "IN_PROGRESS", "note", "too early"));
+        assertEquals(HttpStatus.CONFLICT, premature.getStatusCode());
+        assertEquals("Assign the ticket before starting work",
+                premature.getBody().get("detail").asText());
+
+        Map<String, Object> assignment = new LinkedHashMap<>();
+        assignment.put("assigneeId", agentId.toString());
+        assignment.put("teamId", null);
+        ResponseEntity<JsonNode> assigned = post("/api/v1/tickets/" + ticketId + "/assignments",
+                agentToken, "\"0\"", assignment);
+        assertEquals(HttpStatus.OK, assigned.getStatusCode());
+        assertEquals("ASSIGNED", assigned.getBody().get("status").asText());
+        assertEquals(1, assigned.getBody().get("version").asLong());
+        assertEquals("\"1\"", assigned.getHeaders().getETag());
+        assertTrue(assigned.getBody().get("nextStates").toString().contains("IN_PROGRESS"),
+                "an assigned ticket should advertise IN_PROGRESS");
+
+        ResponseEntity<JsonNode> stale = post("/api/v1/tickets/" + ticketId + "/transitions",
+                agentToken, "\"0\"", Map.of("status", "IN_PROGRESS", "note", "stale update"));
+        assertEquals(HttpStatus.CONFLICT, stale.getStatusCode());
+        assertEquals("conflict", stale.getBody().get("code").asText());
+
+        ResponseEntity<JsonNode> progressed = post("/api/v1/tickets/" + ticketId + "/transitions",
+                agentToken, "\"1\"", Map.of("status", "IN_PROGRESS", "note", "started work"));
+        assertEquals(HttpStatus.OK, progressed.getStatusCode());
+        assertEquals("IN_PROGRESS", progressed.getBody().get("status").asText());
+        assertEquals(2, progressed.getBody().get("version").asLong());
+
+        ResponseEntity<JsonNode> resolved = post("/api/v1/tickets/" + ticketId + "/resolve",
+                agentToken, "\"2\"", Map.of("note", "Client upgraded"));
+        assertEquals(HttpStatus.OK, resolved.getStatusCode());
+        assertEquals("RESOLVED", resolved.getBody().get("status").asText());
+        assertEquals("MET", resolved.getBody().at("/sla/status").asText());
+        assertEquals("MET", resolved.getBody().at("/sla/resolutionState").asText());
+    }
+
+    @Test
+    void tenantIsolationHidesCrossTenantTickets() {
+        String acmeAdmin = login("acme", "admin@acme.test").get("accessToken").asText();
+        String globexEmployee = login("globex", "employee@globex.test").get("accessToken").asText();
+        String globexAdmin = login("globex", "admin@globex.test").get("accessToken").asText();
+
+        ResponseEntity<JsonNode> acmeTickets = get("/api/v1/tickets?limit=1", acmeAdmin);
+        UUID acmeTicketId = UUID.fromString(acmeTickets.getBody().at("/items/0/id").asText());
+
+        ResponseEntity<JsonNode> crossTenant = get("/api/v1/tickets/" + acmeTicketId, globexEmployee);
+        assertEquals(HttpStatus.NOT_FOUND, crossTenant.getStatusCode());
+        assertEquals("not_found", crossTenant.getBody().get("code").asText());
+
+        ResponseEntity<JsonNode> globexTickets = get("/api/v1/tickets?limit=1", globexAdmin);
+        UUID globexTicketId = UUID.fromString(globexTickets.getBody().at("/items/0/id").asText());
+        ResponseEntity<JsonNode> reverse = get("/api/v1/tickets/" + globexTicketId, acmeAdmin);
+        assertEquals(HttpStatus.NOT_FOUND, reverse.getStatusCode());
+    }
+
+    @Test
+    void employeeListIsScopedToOwnRequests() {
+        JsonNode login = login("acme", "employee@acme.test");
+        String token = login.get("accessToken").asText();
+        String employeeId = login.at("/user/id").asText();
+
+        ResponseEntity<JsonNode> response = get("/api/v1/tickets?limit=50", token);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        JsonNode items = response.getBody().get("items");
+        assertTrue(items.size() > 0);
+        for (JsonNode item : items) {
+            assertEquals(employeeId, item.get("requesterId").asText(),
+                    "employees must only see their own tickets");
+        }
+    }
+
+    @Test
+    void catalogWritesRequireCatalogueManagement() {
+        String token = login("acme", "employee@acme.test").get("accessToken").asText();
+        ResponseEntity<JsonNode> read = get("/api/v1/request-catalog", token);
+        assertEquals(HttpStatus.OK, read.getStatusCode());
+        assertTrue(read.getBody().size() >= 5);
+
+        ResponseEntity<JsonNode> forbidden = post("/api/v1/request-catalog", token, null, Map.of(
+                "code", "UNAUTHORISED",
+                "name", "Should not be created",
+                "description", "Employees cannot manage the catalogue.",
+                "category", "Test"));
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+    }
+
+    private JsonNode login(String tenantSlug, String email) {
+        ResponseEntity<JsonNode> response = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", tenantSlug, "email", email, "password", PASSWORD));
+        assertEquals(HttpStatus.OK, response.getStatusCode(),
+                () -> "login failed for " + email + ": " + response.getBody());
+        return response.getBody();
+    }
+
+    private ResponseEntity<JsonNode> get(String path, String token) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setBearerAuth(token);
+        return rest.exchange(path, HttpMethod.GET, new HttpEntity<>(headers), JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> post(String path, String token, String ifMatch, Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        if (token != null) {
+            headers.setBearerAuth(token);
+        }
+        if (ifMatch != null) {
+            headers.set(HttpHeaders.IF_MATCH, ifMatch);
+        }
+        try {
+            String payload = json.writeValueAsString(body);
+            return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(payload, headers), JsonNode.class);
+        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+}

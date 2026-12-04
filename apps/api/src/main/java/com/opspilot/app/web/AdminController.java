@@ -1,0 +1,132 @@
+package com.opspilot.app.web;
+
+import com.opspilot.common.error.ApiException;
+import com.opspilot.common.security.CurrentUser;
+import com.opspilot.common.security.CurrentUserContext;
+import com.opspilot.common.tenant.TenantContext;
+import com.opspilot.identity.api.IdentityApi;
+import com.opspilot.identity.api.IdentityService;
+import com.opspilot.organization.api.OrganizationApi;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+import java.util.Set;
+import java.util.UUID;
+
+@RestController
+@RequestMapping("/api/v1")
+public class AdminController {
+
+    private final IdentityApi identity;
+    private final IdentityService identityService;
+    private final OrganizationApi organization;
+
+    public AdminController(IdentityApi identity, IdentityService identityService,
+                           OrganizationApi organization) {
+        this.identity = identity;
+        this.identityService = identityService;
+        this.organization = organization;
+    }
+
+    @GetMapping("/users")
+    public List<UserView> users() {
+        requireUserRead();
+        UUID tenantId = TenantContext.require();
+        return identity.listUsers(tenantId).stream().map(this::toView).toList();
+    }
+
+    @PostMapping("/users")
+    public UserView createUser(@RequestBody CreateUserRequest request) {
+        CurrentUser caller = CurrentUserContext.require();
+        if (!caller.isAdmin()) {
+            throw ApiException.forbidden("Only tenant administrators may create users");
+        }
+        if (request.roles() == null || request.roles().isEmpty()) {
+            throw ApiException.badRequest("At least one role is required");
+        }
+        IdentityApi.UserView user = identity.createUser(TenantContext.require(), request.email(),
+                request.displayName(), request.password(), request.roles());
+        return toView(user);
+    }
+
+    @GetMapping("/teams")
+    public List<OrganizationApi.TeamView> teams() {
+        requireUserRead();
+        return organization.listTeams(TenantContext.require());
+    }
+
+    @PostMapping("/teams")
+    public OrganizationApi.TeamView createTeam(@RequestBody CreateTeamRequest request) {
+        if (!CurrentUserContext.require().hasPermission("team:manage")) {
+            throw ApiException.forbidden("You are not allowed to manage teams");
+        }
+        UUID tenantId = TenantContext.require();
+        if (request.leadId() != null) {
+            identity.requireUser(tenantId, request.leadId());
+        }
+        OrganizationApi.TeamView team = organization.createTeam(tenantId, request.name(), request.leadId());
+        if (request.leadId() != null) {
+            organization.addMember(tenantId, team.id(), request.leadId());
+        }
+        return organization.requireTeam(tenantId, team.id());
+    }
+
+    @GetMapping("/teams/{id}/members")
+    public List<UserView> members(@PathVariable UUID id) {
+        requireUserRead();
+        UUID tenantId = TenantContext.require();
+        organization.requireTeam(tenantId, id);
+        return organization.listMembers(tenantId, id).stream()
+                .map(member -> identity.requireUser(tenantId, member.userId()))
+                .map(this::toView)
+                .toList();
+    }
+
+    @PostMapping("/teams/{id}/members")
+    public List<UserView> addMember(@PathVariable UUID id, @RequestBody MemberRequest request) {
+        if (!CurrentUserContext.require().hasPermission("team:manage")) {
+            throw ApiException.forbidden("You are not allowed to manage teams");
+        }
+        UUID tenantId = TenantContext.require();
+        identity.requireUser(tenantId, request.userId());
+        organization.addMember(tenantId, id, request.userId());
+        return organization.listMembers(tenantId, id).stream()
+                .map(member -> identity.requireUser(tenantId, member.userId()))
+                .map(this::toView)
+                .toList();
+    }
+
+    @GetMapping("/tenant")
+    public OrganizationApi.TenantView tenant() {
+        return organization.requireTenant(TenantContext.require());
+    }
+
+    private void requireUserRead() {
+        if (!CurrentUserContext.require().hasPermission("user:read")
+                && !CurrentUserContext.require().isAdmin()) {
+            throw ApiException.forbidden("You are not allowed to read users");
+        }
+    }
+
+    private UserView toView(IdentityApi.UserView user) {
+        return new UserView(user.id(), user.email(), user.displayName(), user.status(), user.roles());
+    }
+
+    public record UserView(UUID id, String email, String displayName, String status, Set<String> roles) {
+    }
+
+    public record CreateUserRequest(String email, String displayName, String password,
+                                    Set<String> roles) {
+    }
+
+    public record CreateTeamRequest(String name, UUID leadId) {
+    }
+
+    public record MemberRequest(UUID userId) {
+    }
+}

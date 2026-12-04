@@ -1,0 +1,46 @@
+# ADR 0004 — Short-lived access tokens plus rotating refresh cookies
+
+- **Status:** Accepted
+- **Date:** 2026-12-03
+- **Deciders:** OpsPilot engineering
+
+## Context
+
+The SPA needs authenticated API calls without exposing long-lived credentials to JavaScript.
+The application must work locally over HTTP and behind HTTPS in deployment. Enterprise SSO is
+a future requirement, but the first release uses local credentials.
+
+## Decision
+
+- Passwords are hashed with **Argon2id**.
+- Successful login returns a **JWT access token** (15 minutes by default) containing subject,
+  tenant, roles, and issuer, signed with HMAC-SHA.
+- A **random 256-bit refresh token** is delivered in an `HttpOnly`, `SameSite=Strict` cookie
+  scoped to `/api/v1/auth`; `Secure` is enabled via configuration behind HTTPS.
+- Refresh tokens are stored only as SHA-256 hashes and are **rotated on every refresh**; the
+  previous token is revoked. Logout revokes the current token and clears the cookie.
+- The SPA keeps the access token in `sessionStorage`, not `localStorage`, and silently refreshes
+  once on `401`.
+- The API validates the JWT on every request and derives tenant/principal from claims only.
+
+## Consequences
+
+**Positive**
+- Refresh credentials are inaccessible to JavaScript (XSS cannot read the cookie).
+- Short access-token lifetime limits the blast radius of a leaked bearer token.
+- Rotation detects replay of an old refresh token (the token is already revoked).
+- Stateless request authorization scales horizontally.
+
+**Negative**
+- `SameSite=Strict` means cross-site frontends cannot use the cookie flow without redesign.
+- No token revocation list for access tokens; a stolen access token remains valid until expiry.
+- No MFA, device binding, or step-up authentication yet.
+- CSRF is mitigated by `SameSite=Strict` and the narrow cookie path, but a full CSRF-token
+  scheme is still recommended before internet exposure.
+
+## Future work
+
+- OIDC authorization-code + PKCE with an external IdP.
+- MFA/TOTP and recovery codes.
+- Refresh-token family tracking with reuse detection and alerting.
+- Optional token denylist for high-risk actions.

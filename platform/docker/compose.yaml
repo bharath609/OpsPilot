@@ -1,0 +1,40 @@
+name: opspilot
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: opspilot
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${OPSPILOT_DB_PASSWORD:-opspilot}
+    volumes:
+      - opspilot-db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opspilot -d opspilot"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  api:
+    build:
+      context: ../..
+      dockerfile: platform/docker/Dockerfile
+    environment:
+      SPRING_PROFILES_ACTIVE: postgres
+      OPSPILOT_DB_URL: jdbc:postgresql://db:5432/opspilot
+      OPSPILOT_DB_USER: opspilot
+      OPSPILOT_DB_PASSWORD: ${OPSPILOT_DB_PASSWORD:-opspilot}
+      OPSPILOT_JWT_SECRET: ${OPSPILOT_JWT_SECRET:-change-me-opspilot-compose-signing-key}
+      OPSPILOT_COOKIE_SECURE: "false"
+      OPSPILOT_SEED: "true"
+      OPSPILOT_ALLOWED_ORIGINS: http://localhost:8080
+    ports:
+      - "8080:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  opspilot-db:

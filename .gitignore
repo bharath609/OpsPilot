@@ -1,0 +1,16 @@
+.tools/
+data/
+target/
+**/target/
+node_modules/
+**/node_modules/
+dist/
+apps/web/dist/
+apps/api/src/main/resources/static/
+*.log
+.env
+.env.local
+.idea/
+.vscode/
+*.iml
+.DS_Store

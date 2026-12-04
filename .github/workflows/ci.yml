@@ -1,0 +1,55 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build and test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Build SPA
+        working-directory: apps/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Embed SPA in API resources
+        run: |
+          rm -rf apps/api/src/main/resources/static
+          mkdir -p apps/api/src/main/resources/static
+          cp -r apps/web/dist/. apps/api/src/main/resources/static/
+
+      - name: Test and package
+        run: mvn -B verify
+
+      - name: Upload application jar
+        uses: actions/upload-artifact@v4
+        with:
+          name: opspilot-api
+          path: apps/api/target/opspilot-api-*.jar
+          if-no-files-found: error
+          retention-days: 14

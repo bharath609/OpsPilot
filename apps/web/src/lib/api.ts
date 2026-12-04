@@ -1,0 +1,162 @@
+import type { LoginResponse, User } from './types';
+
+const API_BASE = '/api/v1';
+const TOKEN_KEY = 'opspilot.accessToken';
+const SESSION_HINT = 'opspilot.hasSession';
+
+let accessToken: string | null = sessionStorage.getItem(TOKEN_KEY);
+
+export function getAccessToken(): string | null {
+  return accessToken;
+}
+
+export function hasSessionHint(): boolean {
+  return localStorage.getItem(SESSION_HINT) === '1';
+}
+
+export function setAccessToken(token: string | null): void {
+  accessToken = token;
+  if (token) {
+    sessionStorage.setItem(TOKEN_KEY, token);
+  } else {
+    sessionStorage.removeItem(TOKEN_KEY);
+  }
+}
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly correlationId?: string;
+
+  constructor(status: number, code: string, message: string, correlationId?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.correlationId = correlationId;
+  }
+}
+
+export interface ApiResult<T> {
+  data: T;
+  etag: string | null;
+}
+
+type RequestOptions = Omit<RequestInit, 'body'> & { body?: unknown };
+
+async function toError(response: Response): Promise<ApiError> {
+  let code = 'request_failed';
+  let message = `Request failed with status ${response.status}`;
+  let correlationId: string | undefined;
+  try {
+    const problem = await response.json();
+    code = problem.code ?? code;
+    message = problem.detail ?? message;
+    correlationId = problem.correlationId;
+  } catch {
+    // Non-JSON error body.
+  }
+  return new ApiError(response.status, code, message, correlationId);
+}
+
+async function send<T>(path: string, options: RequestOptions = {}, retry = true): Promise<ApiResult<T>> {
+  const headers = new Headers(options.headers);
+  if (options.body !== undefined && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+  if (accessToken) {
+    headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+    credentials: 'include',
+    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+  });
+
+  if (response.status === 401 && retry && !path.startsWith('/auth/')) {
+    const refreshed = await refreshSession();
+    if (refreshed) {
+      return send<T>(path, options, false);
+    }
+  }
+  if (!response.ok) {
+    throw await toError(response);
+  }
+  if (response.status === 204) {
+    return { data: undefined as T, etag: response.headers.get('ETag') };
+  }
+  return {
+    data: (await response.json()) as T,
+    etag: response.headers.get('ETag'),
+  };
+}
+
+export function apiGet<T>(path: string): Promise<ApiResult<T>> {
+  return send<T>(path, { method: 'GET' });
+}
+
+export function apiPost<T>(path: string, body?: unknown, ifMatch?: string | null): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = {};
+  if (ifMatch) {
+    headers['If-Match'] = ifMatch;
+  }
+  return send<T>(path, { method: 'POST', body, headers });
+}
+
+export function apiPatch<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
+  return send<T>(path, { method: 'PATCH', body });
+}
+
+export function apiPut<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
+  return send<T>(path, { method: 'PUT', body });
+}
+
+export function apiDelete<T>(path: string): Promise<ApiResult<T>> {
+  return send<T>(path, { method: 'DELETE' });
+}
+
+export async function loginRequest(tenantSlug: string, email: string, password: string): Promise<User> {
+  const result = await send<LoginResponse>('/auth/login', {
+    method: 'POST',
+    body: { tenantSlug, email, password },
+  }, false);
+  setAccessToken(result.data.accessToken);
+  localStorage.setItem(SESSION_HINT, '1');
+  return result.data.user;
+}
+
+export async function refreshSession(): Promise<User | null> {
+  try {
+    const result = await send<LoginResponse>('/auth/refresh', { method: 'POST' }, false);
+    setAccessToken(result.data.accessToken);
+    localStorage.setItem(SESSION_HINT, '1');
+    return result.data.user;
+  } catch {
+    setAccessToken(null);
+    localStorage.removeItem(SESSION_HINT);
+    return null;
+  }
+}
+
+export async function logoutRequest(): Promise<void> {
+  try {
+    await send<void>('/auth/logout', { method: 'POST' }, false);
+  } finally {
+    setAccessToken(null);
+    localStorage.removeItem(SESSION_HINT);
+  }
+}
+
+export function can(user: User | null, permission: string): boolean {
+  if (!user) {
+    return false;
+  }
+  return user.roles.includes('ADMIN') || user.permissions.includes('*')
+    || user.permissions.includes(permission);
+}
+
+export function isInternal(user: User | null): boolean {
+  return !!user && (user.roles.includes('ADMIN') || user.roles.includes('AGENT')
+    || user.roles.includes('LEAD') || user.roles.includes('APPROVER'));
+}
