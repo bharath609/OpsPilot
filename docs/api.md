@@ -52,13 +52,16 @@ The response also sets `opspilot_rt`, an `HttpOnly`, `SameSite=Strict` refresh c
 ```http
 POST /auth/refresh        # requires the opspilot_rt cookie; rotates it
 POST /auth/logout         # revokes the refresh token and clears the cookie
+GET  /auth/csrf           # issues a CSRF token for an existing browser session
 GET  /auth/me             # current principal and effective permissions
 ```
 
-Refresh and logout reject an unexpected `Origin` header. Reusing an already-rotated refresh
-token revokes the user's remaining active tokens, so the client must log in again. Five failed
-logins lock the account temporarily by default, and login/refresh calls are rate limited per
-client source.
+Refresh and logout require both the `opspilot_csrf` cookie and a matching `X-CSRF-Token` header;
+login and `/auth/csrf` set the cookie. Refresh rotates the CSRF token, so clients must read the new
+cookie after a successful refresh. The endpoints also reject an unexpected `Origin` header.
+Reusing an already-rotated refresh token revokes the user's remaining active tokens, so the client
+must log in again. Five failed logins lock the account temporarily by default, and login/refresh
+calls are rate limited per client source (shared through Redis when configured).
 
 ## Errors — RFC 9457
 

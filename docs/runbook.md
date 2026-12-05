@@ -1,8 +1,8 @@
 # Runbook
 
-Operational notes for running OpsPilot locally and in a single-node deployment. The API exports
-Prometheus metrics, health probes, and optional OTLP traces; dashboards and alert rules are
-deployment responsibilities.
+Operational notes for running OpsPilot locally and in a single-node or Kubernetes deployment. The
+API exports Prometheus metrics, health probes, and optional OTLP traces. A Prometheus/Grafana stack
+and alert rules are in `platform/observability`; Kubernetes manifests are in `platform/k8s`.
 
 ## Processes
 
@@ -10,6 +10,7 @@ deployment responsibilities.
 | --- | --- |
 | `opspilot-api` | Spring Boot API + embedded SPA + schedulers (SLA evaluator, outbox relay) |
 | PostgreSQL 16 | Persistent store (or H2 file DB in local dev) |
+| Redis (optional) | Shared authentication rate-limit counters when `OPSPILOT_RATE_LIMIT_STORE=redis` |
 | Kafka (optional) | Outbox event delivery when `OPSPILOT_KAFKA_ENABLED=true` |
 
 ## Start / stop (local)
@@ -47,7 +48,8 @@ Readiness: `GET http://localhost:8080/actuator/health` returns `{"status":"UP"}`
 
 Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_age_seconds`,
 `opspilot_sla_clocks{state=...}`, `http_server_requests_seconds`,
-`opspilot_auth_rate_limited_total`, and `opspilot_auth_login_failures_total`.
+`opspilot_auth_rate_limited_total`, `opspilot_auth_login_failures_total`, and
+`opspilot_auth_rate_limit_redis_failures_total`.
 
 ## Common failures
 
@@ -58,14 +60,23 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 
 ### `401` on every request
 - Access token expired: the SPA refreshes automatically; API clients must call
-  `POST /api/v1/auth/refresh` with the `opspilot_rt` cookie.
+  `POST /api/v1/auth/refresh` with the `opspilot_rt` cookie **and** the `opspilot_csrf` cookie plus
+  a matching `X-CSRF-Token` header.
 - Wrong tenant slug, disabled user, locked account, and bad password all return the same generic
   error by design.
 - A reused/revoked refresh token revokes the whole family; log in again.
 
+### `403` on refresh or logout
+- The CSRF cookie and header are missing or do not match. Fetch `GET /api/v1/auth/csrf`, or log in
+  again if the browser lost the cookie. Refresh rotates the token; read the new cookie afterwards.
+- An unexpected `Origin` header also returns `403`.
+
 ### `429 Too Many Requests`
 - Login/refresh exceeded the per-source limit (`OPSPILOT_LOGIN_RATE_LIMIT`,
   `OPSPILOT_REFRESH_RATE_LIMIT`). Honor `Retry-After` or move the limit to a gateway.
+- If `OPSPILOT_RATE_LIMIT_STORE=redis`, check Redis reachability and
+  `opspilot_auth_rate_limit_redis_failures_total`. During an outage the limiter falls back to
+  per-instance counters, which weakens but does not disable protection.
 - If a user is locked after failed logins, wait for `OPSPILOT_AUTH_LOCK_DURATION` or reset
   `failed_login_attempts`/`locked_until` for that account during a verified support call.
 
@@ -124,8 +135,46 @@ Before running more than one API replica:
 
 1. Elect a single outbox relay, or switch to `FOR UPDATE SKIP LOCKED` claiming.
 2. Elect a single SLA evaluator, or shard tenants across evaluators.
-3. Move rate limiting to a gateway or shared store; the built-in limiter is per instance.
-4. Add alert rules on outbox lag/age, SLA breach counts, 5xx rate, and auth failures.
+3. Set `OPSPILOT_RATE_LIMIT_STORE=redis` and point `OPSPILOT_REDIS_HOST` at shared Redis.
+4. Scrape every replica and route the alerts in `platform/observability/alerts.yml`.
+5. Load-test against staging with production-sized PostgreSQL before raising replica counts.
+
+## Observability
+
+```powershell
+docker compose -f platform/observability/docker-compose.yml up -d
+```
+
+Prometheus scrapes `host.docker.internal:8080`; Grafana provisions the OpsPilot dashboard and
+Prometheus loads `alerts.yml`. In Kubernetes, apply `platform/k8s/servicemonitor.yaml` or scrape
+the pods directly. Keep `/actuator/prometheus` off the public ingress.
+
+## Kubernetes deployment
+
+See `platform/k8s/README.md`. The short version:
+
+```bash
+kubectl apply -f platform/k8s/opspilot.yaml
+kubectl apply -f platform/k8s/redis.yaml          # optional in-cluster Redis
+kubectl -n opspilot create secret generic opspilot-secrets \
+  --from-literal=OPSPILOT_DB_PASSWORD='...' \
+  --from-literal=OPSPILOT_JWT_SECRET="$(openssl rand -base64 48)" \
+  --from-literal=OPSPILOT_REDIS_PASSWORD="$(openssl rand -base64 32)"
+kubectl -n opspilot rollout status deploy/opspilot-api --timeout=5m
+```
+
+Flyway runs at startup. The outbox relay and SLA evaluator are still single-writer assumptions;
+scale those deliberately rather than assuming the HPA is safe for every component.
+
+## Load testing
+
+```powershell
+docker run --rm -i -e BASE_URL=http://host.docker.internal:8080 `
+  grafana/k6:0.58.0 run - < platform/loadtest/read-paths.js
+```
+
+Watch error rate, p95 latency, heap, and outbox lag. Treat the k6 thresholds as a starting point,
+not a capacity guarantee.
 
 ## Security incident first steps
 

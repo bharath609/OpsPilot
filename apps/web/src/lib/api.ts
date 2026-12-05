@@ -59,6 +59,40 @@ async function toError(response: Response): Promise<ApiError> {
   return new ApiError(response.status, code, message, correlationId);
 }
 
+const CSRF_COOKIE = 'opspilot_csrf';
+const CSRF_HEADER = 'X-CSRF-Token';
+
+function readCookie(name: string): string | null {
+  const prefix = `${name}=`;
+  for (const part of document.cookie.split(';')) {
+    const value = part.trim();
+    if (value.startsWith(prefix)) {
+      return decodeURIComponent(value.slice(prefix.length));
+    }
+  }
+  return null;
+}
+
+async function ensureCsrfToken(): Promise<string | null> {
+  const existing = readCookie(CSRF_COOKIE);
+  if (existing) {
+    return existing;
+  }
+  try {
+    const response = await fetch(`${API_BASE}/auth/csrf`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const body = (await response.json()) as { token?: string };
+    return body.token ?? readCookie(CSRF_COOKIE);
+  } catch {
+    return null;
+  }
+}
+
 async function send<T>(path: string, options: RequestOptions = {}, retry = true): Promise<ApiResult<T>> {
   const headers = new Headers(options.headers);
   if (options.body !== undefined && !headers.has('Content-Type')) {
@@ -66,6 +100,12 @@ async function send<T>(path: string, options: RequestOptions = {}, retry = true)
   }
   if (accessToken) {
     headers.set('Authorization', `Bearer ${accessToken}`);
+  }
+  if (path === '/auth/refresh' || path === '/auth/logout') {
+    const csrf = await ensureCsrfToken();
+    if (csrf) {
+      headers.set(CSRF_HEADER, csrf);
+    }
   }
   const response = await fetch(`${API_BASE}${path}`, {
     ...options,

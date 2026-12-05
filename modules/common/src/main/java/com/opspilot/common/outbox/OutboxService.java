@@ -1,7 +1,7 @@
 package com.opspilot.common.outbox;
 
-import com.fasterxml.jackson.core.JsonProcessingException;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.ObjectMapper;
 import com.opspilot.common.security.CurrentUser;
 import com.opspilot.common.security.CurrentUserContext;
 import com.opspilot.common.tenant.TenantContext;
@@ -58,7 +58,7 @@ public class OutboxService {
         String payload;
         try {
             payload = objectMapper.writeValueAsString(envelope);
-        } catch (JsonProcessingException ex) {
+        } catch (JacksonException ex) {
             throw new IllegalStateException("Unable to serialise outbox event " + eventType, ex);
         }
         repository.save(new OutboxEvent(tenantId, eventType, aggregateType, aggregateId, payload, correlationId, now));

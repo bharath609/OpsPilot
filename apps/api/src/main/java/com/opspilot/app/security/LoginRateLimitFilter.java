@@ -1,6 +1,6 @@
 package com.opspilot.app.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -19,36 +19,36 @@ import java.net.URI;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * Per-instance fixed-window rate limit for credential endpoints. Account
- * lockout in {@code AuthService} protects individual accounts; this filter
- * protects the endpoint from a single source. A gateway or Redis-backed
- * limiter is required once multiple replicas share traffic.
+ * Fixed-window rate limit for credential endpoints. Account lockout in
+ * {@code AuthService} protects individual accounts; this filter protects the
+ * endpoint from a single source. The backing {@link RateLimitStore} is either
+ * local or Redis-backed so several replicas can share counters.
  */
 public class LoginRateLimitFilter extends OncePerRequestFilter {
 
     private static final String LOGIN_PATH = "/api/v1/auth/login";
     private static final String REFRESH_PATH = "/api/v1/auth/refresh";
     private static final Duration WINDOW = Duration.ofMinutes(1);
-    private static final int MAX_TRACKED_KEYS = 10_000;
 
     private final ObjectMapper objectMapper;
     private final MeterRegistry meterRegistry;
     private final ClientIpResolver clientIpResolver;
+    private final RateLimitStore rateLimitStore;
     private final Clock clock;
     private final int loginLimit;
     private final int refreshLimit;
-    private final ConcurrentHashMap<String, CounterWindow> windows = new ConcurrentHashMap<>();
 
     public LoginRateLimitFilter(ObjectMapper objectMapper, MeterRegistry meterRegistry,
-                                ClientIpResolver clientIpResolver, Clock clock,
+                                ClientIpResolver clientIpResolver, RateLimitStore rateLimitStore,
+                                Clock clock,
                                 @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
                                 @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit) {
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
         this.clientIpResolver = clientIpResolver;
+        this.rateLimitStore = rateLimitStore;
         this.clock = clock;
         this.loginLimit = loginLimit;
         this.refreshLimit = refreshLimit;
@@ -70,25 +70,11 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         int limit = LOGIN_PATH.equals(endpoint) ? loginLimit : refreshLimit;
         Instant now = clock.instant();
         String key = endpoint + "|" + clientIpResolver.resolve(request);
-        if (windows.size() >= MAX_TRACKED_KEYS) {
-            windows.entrySet().removeIf(entry -> expired(entry.getValue(), now));
-            if (windows.size() >= MAX_TRACKED_KEYS && !windows.containsKey(key)) {
-                writeRateLimitProblem(response, WINDOW.toSeconds());
-                meterRegistry.counter("opspilot.auth.rate_limited", "endpoint", endpoint,
-                        "reason", "capacity").increment();
-                return;
-            }
-        }
 
-        CounterWindow window = windows.compute(key, (ignored, existing) -> {
-            if (existing == null || expired(existing, now)) {
-                return new CounterWindow(now, 1);
-            }
-            return new CounterWindow(existing.start(), existing.count() + 1);
-        });
-
-        if (window.count() > limit) {
-            long retryAfter = Math.max(1, WINDOW.minus(Duration.between(window.start(), now)).toSeconds());
+        RateLimitStore.Counter counter = rateLimitStore.increment(key, WINDOW);
+        if (counter.count() > limit) {
+            long retryAfter = Math.max(1,
+                    WINDOW.minus(Duration.between(counter.start(), now)).toSeconds());
             writeRateLimitProblem(response, retryAfter);
             meterRegistry.counter("opspilot.auth.rate_limited", "endpoint", endpoint).increment();
             return;
@@ -98,10 +84,6 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         if (response.getStatus() == HttpStatus.UNAUTHORIZED.value() && LOGIN_PATH.equals(endpoint)) {
             meterRegistry.counter("opspilot.auth.login.failures").increment();
         }
-    }
-
-    private boolean expired(CounterWindow window, Instant now) {
-        return !now.isBefore(window.start().plus(WINDOW));
     }
 
     private void writeRateLimitProblem(HttpServletResponse response, long retryAfter) throws IOException {
@@ -115,8 +97,5 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter));
         objectMapper.writeValue(response.getOutputStream(), problem);
-    }
-
-    private record CounterWindow(Instant start, int count) {
     }
 }

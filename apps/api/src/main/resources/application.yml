@@ -27,11 +27,15 @@ spring:
     locations: classpath:db/migration
   jackson:
     default-property-inclusion: non_null
-    serialization:
-      write-dates-as-timestamps: false
   mvc:
     problemdetails:
       enabled: true
+  data:
+    redis:
+      host: ${OPSPILOT_REDIS_HOST:localhost}
+      port: ${OPSPILOT_REDIS_PORT:6379}
+      password: ${OPSPILOT_REDIS_PASSWORD:}
+      timeout: 2s
 
 management:
   endpoints:
@@ -43,6 +47,9 @@ management:
       show-details: never
       probes:
         enabled: true
+  health:
+    redis:
+      enabled: ${OPSPILOT_REDIS_HEALTH:false}
   metrics:
     tags:
       application: opspilot
@@ -67,6 +74,8 @@ opspilot:
     max-failed-attempts: ${OPSPILOT_AUTH_MAX_FAILED:5}
     lock-duration: ${OPSPILOT_AUTH_LOCK_DURATION:PT15M}
     rate-limit:
+      store: ${OPSPILOT_RATE_LIMIT_STORE:memory}
+      redis-prefix: opspilot:auth:rate
       login-per-minute: ${OPSPILOT_LOGIN_RATE_LIMIT:10}
       refresh-per-minute: ${OPSPILOT_REFRESH_RATE_LIMIT:30}
   web:

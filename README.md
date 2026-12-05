@@ -8,11 +8,12 @@ notifications, and a hash-chained audit trail.
 
 > **Status:** portfolio-grade reference implementation with a **production-oriented baseline**:
 > the same HTTP suite runs against PostgreSQL via Testcontainers, the API exports Prometheus
-> metrics and health probes, local credentials have account lockout and endpoint rate limiting,
-> refresh-token reuse revokes the family, Playwright smoke tests run in CI, and the runtime image
-> is scanned with Trivy. It is **not production-certified**: OIDC/SSO, MFA, attachments, a Kafka
-> consumer, distributed rate limiting, and load-tested capacity planning remain out of scope.
-> See [Known limitations](#known-limitations).
+> metrics and health probes, credentials have account lockout plus shared (Redis) or local rate
+> limiting, refresh/logout require a double-submit CSRF token, refresh-token reuse revokes the
+> family, Playwright smoke tests run in CI, and the runtime image is scanned with Trivy.
+> Deployment manifests, a Prometheus/Grafana stack, and k6 load-test scripts are included. It is
+> **not production-certified**: OIDC/SSO, MFA, attachments, a Kafka consumer, and load-tested
+> capacity planning remain out of scope. See [Known limitations](#known-limitations).
 
 ---
 
@@ -43,8 +44,9 @@ All of the following are implemented and exercised end to end (HTTP + UI):
   cross-tenant identifiers return `404` so existence is not leaked.
 - Local authentication with Argon2id password hashes, short-lived JWT access tokens, and
   rotating refresh tokens in an `HttpOnly`, `SameSite=Strict` cookie.
-- Persistent account lockout after repeated failures, per-source login/refresh rate limits, and
-  refresh-token reuse detection that revokes the user's active token family.
+- Persistent account lockout after repeated failures, rate limits shared through Redis (or local
+  counters for a single node), double-submit CSRF protection on refresh/logout, and refresh-token
+  reuse detection that revokes the user's active token family.
 - Role-based access control (`EMPLOYEE`, `AGENT`, `LEAD`, `APPROVER`, `ADMIN`) with
   fine-grained permissions and `403` on missing permission.
 - User and team administration, team membership, and tenant profile view.
@@ -83,10 +85,13 @@ All of the following are implemented and exercised end to end (HTTP + UI):
 - Idempotency support for unsafe requests, correlation IDs, structured logs, and an optional
   JSON/ECS logging profile.
 - Prometheus metrics (`/actuator/prometheus`), liveness/readiness probes, and optional OTLP
-  tracing. Business gauges cover outbox backlog/age and SLA clock states.
+  tracing. Business gauges cover outbox backlog/age and SLA clock states. A provisioned
+  Prometheus/Grafana stack and alert rules live in `platform/observability`.
 - CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy` headers.
 - OpenAPI 3 via springdoc (`/v3/api-docs`, `/swagger-ui.html`).
 - Responsive React SPA embedded in the Spring Boot jar for single-artifact deployment.
+- Kubernetes manifests (Deployment, Service, Ingress, HPA, PDB, NetworkPolicy, ServiceMonitor) and
+  k6 load-test scripts under `platform/`.
 
 ---
 
@@ -120,13 +125,14 @@ and SLA calculation. Decisions are recorded as ADRs in [docs/adr](docs/adr).
 | Area | Choice |
 | --- | --- |
 | Language / runtime | Java 21 (Temurin) |
-| Framework | Spring Boot 3.5.16, Spring Security, Spring Data JPA |
+| Framework | Spring Boot 4.2.0, Spring Framework 7, Spring Security 7, Spring Data JPA |
 | Database / migrations | PostgreSQL 16 in production profile; H2 (PostgreSQL mode) locally; Flyway |
-| Auth | Argon2id (`spring-security-crypto` + BouncyCastle), JJWT 0.12.6 |
-| API docs | springdoc-openapi 2.8.6 |
+| Auth | Argon2id (`spring-security-crypto` + BouncyCastle), JJWT 0.13.0 |
+| Rate limiting | Optional Redis (Lettuce) shared counters; in-memory fallback |
+| API docs | springdoc-openapi 3.2.1 |
 | Frontend | React 19, TypeScript, React Router 7, Vite 8 — hand-written CSS, no UI kit |
 | Build | Maven multi-module; npm for the SPA |
-| Tests | JUnit 5, Spring Boot Test, TestRestTemplate, Testcontainers (PostgreSQL), Playwright |
+| Tests | JUnit 5/6, Spring Boot Test, TestRestTemplate, Testcontainers (PostgreSQL, Redis), Playwright |
 | Observability | Micrometer, Prometheus registry, Actuator probes, optional OpenTelemetry tracing |
 
 ---
@@ -241,6 +247,10 @@ Environment variables override `application.yml`:
 | `OPSPILOT_AUTH_LOCK_DURATION` | `PT15M` | Temporary lock duration |
 | `OPSPILOT_LOGIN_RATE_LIMIT` | `10` | Login requests per minute per client source |
 | `OPSPILOT_REFRESH_RATE_LIMIT` | `30` | Refresh requests per minute per client source |
+| `OPSPILOT_RATE_LIMIT_STORE` | `memory` | `memory` (single node) or `redis` (shared counters) |
+| `OPSPILOT_REDIS_HOST` / `OPSPILOT_REDIS_PORT` | `localhost` / `6379` | Redis connection for shared rate limiting |
+| `OPSPILOT_REDIS_PASSWORD` | empty | Redis password |
+| `OPSPILOT_REDIS_HEALTH` | `false` | Include Redis in the actuator health aggregate |
 
 SLA evaluation and outbox relay intervals are configurable under `opspilot.sla` and
 `opspilot.outbox` in `application.yml`.
@@ -248,6 +258,9 @@ SLA evaluation and outbox relay intervals are configurable under `opspilot.sla` 
 The `json` profile emits ECS-structured console logs. The `tracing` profile exports OTLP traces
 to `${OTEL_EXPORTER_OTLP_ENDPOINT}`; both are opt-in so local runs stay quiet. In containers,
 `SPRING_PROFILES_ACTIVE=postgres,json` is the default.
+
+When `OPSPILOT_RATE_LIMIT_STORE=redis`, the limiter degrades to local counters if Redis becomes
+unreachable and increments `opspilot_auth_rate_limit_redis_failures_total`.
 
 ---
 
@@ -294,8 +307,10 @@ A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
 mvn -B test
 ```
 
-The suite currently contains **39 tests**, all passing. The PostgreSQL suite requires a running
-Docker-compatible engine; Testcontainers automatically skips it when Docker is unavailable.
+The suite currently contains **42 tests**, all passing: H2 13, PostgreSQL 14, auth rate-limit 2,
+Redis limiter 1, business-calendar 9, ticketing rules 3. The PostgreSQL and Redis suites require a
+running Docker-compatible engine; Testcontainers automatically skips them when Docker is
+unavailable.
 
 - `BusinessCalendarCalculatorTest` — working-hour arithmetic, weekends, and time-zone edges.
 - `TicketingRulesTest` — impact × urgency priority derivation and lifecycle transition rules.
@@ -308,6 +323,8 @@ Docker-compatible engine; Testcontainers automatically skips it when Docker is u
   real PostgreSQL 16 container.
 - `LoginRateLimitFilterTest` — fixed-window limits, RFC 9457 `429` responses, and non-auth
   traffic passthrough.
+- `RedisRateLimitStoreTest` — two store instances observe one shared Redis counter and the
+  window TTL is applied.
 
 Browser smoke tests (Playwright, Chromium) run against a packaged jar:
 
@@ -317,9 +334,9 @@ cd apps\web
 npm run test:e2e
 ```
 
-CI runs the Maven suite against H2 and PostgreSQL, executes the Playwright smoke test against
-the packaged jar, builds and scans the runtime image, then starts the PostgreSQL compose stack
-and verifies login plus a report request end to end.
+CI runs the Maven suite against H2, PostgreSQL, and Redis, executes the Playwright smoke test
+against the packaged jar, builds and scans the runtime image, then starts the PostgreSQL compose
+stack and verifies login plus a report request end to end.
 
 ---
 
@@ -342,6 +359,9 @@ docs/
   security/threat-model.md
   runbook.md
 platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
+platform/observability/        Prometheus, alert rules, provisioned Grafana dashboard
+platform/k8s/                  Deployment, Redis, ingress, autoscaling, network policy
+platform/loadtest/             k6 authenticated read-path load test
 .github/workflows/ci.yml       Test, browser smoke, container scan, compose verification
 ```
 
@@ -354,10 +374,11 @@ Implemented:
 - Argon2id password hashing; passwords and refresh tokens are never stored in plaintext.
 - Refresh tokens are random 256-bit values, stored only as SHA-256 hashes, rotated on every
   refresh, revoked on logout, and delivered in an `HttpOnly`/`SameSite=Strict` cookie. Reusing a
-  revoked token revokes the user's remaining active tokens.
+  revoked token revokes the user's remaining active tokens. Refresh and logout also require a
+  double-submit CSRF token (`opspilot_csrf` cookie plus `X-CSRF-Token` header).
 - Failed logins are persisted; five failures lock the account for 15 minutes by default.
-  Login/refresh endpoints are rate limited per client source, and cross-site cookie requests are
-  rejected by CORS plus an explicit origin guard.
+  Login/refresh endpoints are rate limited per client source (shared through Redis when
+  configured), and cross-site cookie requests are rejected by CORS, an origin guard, and CSRF.
 - JWT access tokens are short lived (15 minutes by default) and carry tenant and role claims.
 - Tenant scoping is enforced in repositories and service boundaries; context is cleared in a
   `finally` block to avoid thread-pool leakage.
@@ -379,22 +400,17 @@ These are deliberate scope boundaries, not hidden failures:
 - **No attachments or email ingestion.** Ticket comments are text only.
 - **Outbox relay is in-process.** Events are persisted transactionally and drained by a
   scheduled relay; a real Kafka consumer and dead-letter handling are not included.
-- **Observability is baseline, not a full stack.** The API exports Prometheus metrics, health
-  probes, and optional OTLP traces, but no dashboards, alert rules, log aggregation, or SLOs are
-  shipped. Keep rate limiting in a gateway once multiple replicas share traffic; the built-in
-  limiter is per instance.
+- **Observability stack is included but not SLO-tuned.** Prometheus rules and a Grafana dashboard
+  are in `platform/observability`; alert routing, retention, log aggregation, and SLO targets are
+  deployment decisions. Rate limiting is shared through Redis when `OPSPILOT_RATE_LIMIT_STORE=redis`;
+  the in-memory fallback is per instance.
 - **No horizontal-scaling tuning.** The outbox relay and SLA evaluator assume a single writer;
   running multiple replicas requires leader election or partitioning.
-- **H2 file database locally.** PostgreSQL 16 is exercised by Testcontainers and compose, but
-  capacity and failover have not been load-tested.
+- **H2 file database locally.** PostgreSQL 16 is exercised by Testcontainers and compose, and a
+  k6 script is included, but capacity and failover have not been load-tested here.
 - **No full-text search engine.** Ticket search is a bounded database query.
 - **Browser coverage is a smoke suite.** Playwright covers the primary login/dashboard/ticket/
   audit flow; it is not a cross-browser regression suite.
-- **Two residual Spring Framework CVEs.** Trivy is clean after the runtime dependency patches
-  except CVE-2026-47884 and CVE-2026-47890 in Spring MVC 6.2.19, which are fixed only in
-  Spring Framework 7 / Boot 4. OpsPilot does not use XSLT or SSE views, so the affected code
-  paths are not reachable; the Boot 4 migration is tracked as future work. Tomcat, Jackson,
-  PostgreSQL JDBC, Snappy, LZ4, and BouncyCastle are pinned ahead of the Boot BOM in `pom.xml`.
 - **No WAF or bot protection.** Put a gateway in front for internet-facing deployment.
 - **Demo data is enabled by default locally.** Set `OPSPILOT_SEED=false` outside demos.
 
@@ -411,6 +427,10 @@ profiles, Flyway migrations, ECS JSON logs, and the demo seed. CI also builds th
 with Trivy, then verifies login and a dashboard report against the compose stack. Override
 `OPSPILOT_JWT_SECRET` and `OPSPILOT_COOKIE_SECURE` before using it anywhere real.
 
+For a Kubernetes rollout, see [platform/k8s/README.md](platform/k8s/README.md). For metrics and
+alerts, see [platform/observability/README.md](platform/observability/README.md); for load
+testing, see [platform/loadtest/README.md](platform/loadtest/README.md).
+
 ---
 
 ## Further documentation
@@ -423,4 +443,5 @@ with Trivy, then verifies login and a dashboard report against the compose stack
   [tenant isolation](docs/adr/0002-shared-schema-tenant-isolation.md) ·
   [transactional outbox](docs/adr/0003-transactional-outbox.md) ·
   [token strategy](docs/adr/0004-access-and-refresh-tokens.md) ·
-  [production baseline](docs/adr/0005-production-baseline.md)
+  [production baseline](docs/adr/0005-production-baseline.md) ·
+  [deployment baseline](docs/adr/0006-production-deployment-baseline.md)

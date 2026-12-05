@@ -1,6 +1,6 @@
 package com.opspilot.app.security;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.opspilot.common.idempotency.IdempotencyRecord;
 import com.opspilot.common.idempotency.IdempotencyRepository;
 import com.opspilot.common.tenant.TenantContext;
@@ -78,7 +78,7 @@ public class IdempotencyFilter extends OncePerRequestFilter {
             return;
         }
 
-        ContentCachingRequestWrapper wrappedRequest = new ContentCachingRequestWrapper(request);
+        ContentCachingRequestWrapper wrappedRequest = new ContentCachingRequestWrapper(request, 1024 * 1024);
         ContentCachingResponseWrapper wrappedResponse = new ContentCachingResponseWrapper(response);
         filterChain.doFilter(wrappedRequest, wrappedResponse);
 

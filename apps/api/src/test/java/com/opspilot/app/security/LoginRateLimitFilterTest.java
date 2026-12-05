@@ -1,7 +1,7 @@
 package com.opspilot.app.security;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -29,7 +29,7 @@ class LoginRateLimitFilterTest {
     @Test
     void rejectsRequestsOverTheLoginLimit() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, clock, 10, 30);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 10, 30);
 
         MockHttpServletResponse last = null;
         for (int attempt = 1; attempt <= 11; attempt++) {
@@ -49,7 +49,7 @@ class LoginRateLimitFilterTest {
     @Test
     void doesNotLimitNormalApiTraffic() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, clock, 1, 1);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 1, 1);
 
         MockHttpServletResponse response = invoke(filter, "/api/v1/tickets");
 

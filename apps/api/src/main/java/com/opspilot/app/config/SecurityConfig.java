@@ -1,19 +1,24 @@
 package com.opspilot.app.config;
 
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.ObjectMapper;
 import com.opspilot.app.security.ApiAccessDeniedHandler;
 import com.opspilot.app.security.ApiAuthenticationEntryPoint;
 import com.opspilot.app.security.ClientIpResolver;
 import com.opspilot.app.security.IdempotencyFilter;
+import com.opspilot.app.security.InMemoryRateLimitStore;
 import com.opspilot.app.security.JwtAuthenticationFilter;
 import com.opspilot.app.security.JwtService;
 import com.opspilot.app.security.LoginRateLimitFilter;
+import com.opspilot.app.security.RateLimitStore;
+import com.opspilot.app.security.RedisRateLimitStore;
 import com.opspilot.common.idempotency.IdempotencyRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
 import org.springframework.security.config.Customizer;
@@ -90,11 +95,27 @@ public class SecurityConfig {
     @Bean
     public LoginRateLimitFilter loginRateLimitFilter(
             ObjectMapper objectMapper, MeterRegistry meterRegistry, ClientIpResolver clientIpResolver,
-            Clock clock,
+            RateLimitStore rateLimitStore, Clock clock,
             @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
             @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit) {
-        return new LoginRateLimitFilter(objectMapper, meterRegistry, clientIpResolver, clock,
-                loginLimit, refreshLimit);
+        return new LoginRateLimitFilter(objectMapper, meterRegistry, clientIpResolver, rateLimitStore,
+                clock, loginLimit, refreshLimit);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "opspilot.auth.rate-limit.store", havingValue = "redis")
+    public RateLimitStore redisRateLimitStore(StringRedisTemplate redis, MeterRegistry meterRegistry,
+                                              Clock clock,
+                                              @Value("${opspilot.auth.rate-limit.redis-prefix:opspilot:auth:rate}")
+                                              String prefix) {
+        return new RedisRateLimitStore(redis, meterRegistry, clock, prefix);
+    }
+
+    @Bean
+    @ConditionalOnProperty(name = "opspilot.auth.rate-limit.store", havingValue = "memory",
+            matchIfMissing = true)
+    public RateLimitStore inMemoryRateLimitStore(Clock clock) {
+        return new InMemoryRateLimitStore(clock);
     }
 
     @Bean
@@ -134,7 +155,7 @@ public class SecurityConfig {
         configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(",")).map(String::trim).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));
         configuration.setAllowedHeaders(List.of(HttpHeaders.AUTHORIZATION, HttpHeaders.CONTENT_TYPE,
-                "Idempotency-Key", "If-Match", "X-Correlation-ID"));
+                "Idempotency-Key", "If-Match", "X-Correlation-ID", "X-CSRF-Token"));
         configuration.setExposedHeaders(List.of("X-Correlation-ID", "ETag", "Idempotent-Replayed"));
         configuration.setAllowCredentials(true);
         configuration.setMaxAge(3600L);

@@ -136,10 +136,10 @@ stops the SLA clock.
   choose a tenant.
 - Refresh cookies are scoped to `/api/v1/auth`, `HttpOnly`, `SameSite=Strict`, and `Secure`
   when configured.
-- CORS is restricted to configured origins, with credentials allowed for the refresh flow, and
-  refresh/logout cross-check the `Origin` header.
+- CORS is restricted to configured origins, with credentials allowed for the refresh flow.
+  Refresh/logout cross-check the `Origin` header and require a double-submit CSRF token.
 - Failed logins are counted and temporarily lock the account; login/refresh are rate limited per
-  client source.
+  client source. The limiter uses Redis counters when configured so replicas share one budget.
 - Actuator exposes health probes, `info`, and Prometheus metrics only; stack traces and exception
   messages are not returned to clients. CSP, HSTS, frame denial, referrer, and permissions
   headers are set by the API.
@@ -154,7 +154,8 @@ stops the SLA clock.
 - The `json` profile switches console logging to ECS JSON; the default profile keeps readable
   logs. The `tracing` profile exports OTLP traces to `OTEL_EXPORTER_OTLP_ENDPOINT`.
 - Request logs carry the correlation id returned by the API and injected by `CorrelationIdFilter`.
-- Dashboards, alert rules, retention, and scrape-network restrictions are deployment concerns.
+- `platform/observability` provides a Prometheus scrape config, alert rules, and a provisioned
+  Grafana dashboard; `platform/k8s/servicemonitor.yaml` integrates with the Prometheus Operator.
 
 ## Deployment
 

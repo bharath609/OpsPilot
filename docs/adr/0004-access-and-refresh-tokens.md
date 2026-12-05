@@ -20,6 +20,8 @@ a future requirement, but the first release uses local credentials.
 - Refresh tokens are stored only as SHA-256 hashes and are **rotated on every refresh**; the
   previous token is revoked. Reuse of a revoked token revokes the user's remaining active tokens.
   Logout revokes the current token and clears the cookie.
+- Refresh and logout require a **double-submit CSRF token**: a random `opspilot_csrf` cookie plus a
+  matching `X-CSRF-Token` header. The token rotates on refresh and is cleared on logout.
 - The SPA keeps the access token in `sessionStorage`, not `localStorage`, and silently refreshes
   once on `401`.
 - The API validates the JWT on every request and derives tenant/principal from claims only.
@@ -36,8 +38,9 @@ a future requirement, but the first release uses local credentials.
 - `SameSite=Strict` means cross-site frontends cannot use the cookie flow without redesign.
 - No token revocation list for access tokens; a stolen access token remains valid until expiry.
 - No MFA, device binding, or step-up authentication yet.
-- CSRF is mitigated by `SameSite=Strict`, the narrow cookie path, CORS, and an explicit origin
-  guard, but a full CSRF-token scheme is still recommended before internet exposure.
+- CSRF protection combines `SameSite=Strict`, the narrow refresh-cookie path, CORS, an origin
+  guard, and a double-submit token. The CSRF cookie is readable by the SPA by design; it is not a
+  bearer credential.
 
 ## Future work
 

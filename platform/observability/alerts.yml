@@ -1,0 +1,101 @@
+groups:
+  - name: opspilot-availability
+    rules:
+      - alert: OpsPilotDown
+        expr: up{job="opspilot"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: OpsPilot API is not scrapeable
+          description: Prometheus has failed to scrape the OpsPilot actuator endpoint for 2 minutes.
+
+      - alert: OpsPilotHighErrorRate
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="opspilot",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_server_requests_seconds_count{job="opspilot"}[5m])), 0.001)
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: OpsPilot 5xx rate above 5%
+          description: More than 5% of HTTP requests returned 5xx for 5 minutes.
+
+      - alert: OpsPilotLatencyHigh
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_server_requests_seconds_bucket{job="opspilot"}[5m]))
+          ) > 2
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: OpsPilot p95 latency above 2s
+          description: The 95th percentile server latency has exceeded 2 seconds for 10 minutes.
+
+  - name: opspilot-pipeline
+    rules:
+      - alert: OpsPilotOutboxBacklog
+        expr: opspilot_outbox_pending{job="opspilot"} > 100
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: Outbox backlog is growing
+          description: More than 100 committed events are waiting for the outbox relay.
+
+      - alert: OpsPilotOutboxStalled
+        expr: opspilot_outbox_oldest_pending_age_seconds{job="opspilot"} > 300
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: Outbox relay appears stalled
+          description: The oldest pending event is more than 5 minutes old.
+
+      - alert: OpsPilotSlaBreaches
+        expr: opspilot_sla_clocks{job="opspilot",state="breached"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: SLA breaches are recorded
+          description: At least one SLA clock is in the breached state; inspect the SLA report.
+
+  - name: opspilot-security
+    rules:
+      - alert: OpsPilotAuthRateLimited
+        expr: sum(rate(opspilot_auth_rate_limited_total{job="opspilot"}[5m])) > 5
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Authentication rate limiting is active
+          description: More than five auth attempts per second are being throttled.
+
+      - alert: OpsPilotRedisRateLimiterDegraded
+        expr: increase(opspilot_auth_rate_limit_redis_failures_total{job="opspilot"}[10m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+        annotations:
+          summary: Redis rate limiter is failing over to local counters
+          description: Shared rate limiting is degraded; counters are per instance until Redis recovers.
+
+  - name: opspilot-jvm
+    rules:
+      - alert: OpsPilotHeapPressure
+        expr: |
+          sum(jvm_memory_used_bytes{job="opspilot",area="heap"})
+          /
+          clamp_min(sum(jvm_memory_max_bytes{job="opspilot",area="heap"}), 1)
+          > 0.9
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: JVM heap usage above 90%
+          description: Heap pressure may cause latency or OOM kills.

@@ -1,5 +1,6 @@
 package com.opspilot.app.web;
 
+import com.opspilot.app.security.CsrfTokenService;
 import com.opspilot.app.security.OriginGuard;
 import com.opspilot.common.tenant.TenantContext;
 import com.opspilot.identity.api.AuthService;
@@ -36,24 +37,35 @@ public class AuthController {
     private final AuthService authService;
     private final OrganizationApi organization;
     private final OriginGuard originGuard;
+    private final CsrfTokenService csrfTokenService;
     private final boolean cookieSecure;
 
     public AuthController(AuthService authService, OrganizationApi organization,
-                          OriginGuard originGuard,
+                          OriginGuard originGuard, CsrfTokenService csrfTokenService,
                           @Value("${opspilot.auth.cookie-secure:false}") boolean cookieSecure) {
         this.authService = authService;
         this.organization = organization;
         this.originGuard = originGuard;
+        this.csrfTokenService = csrfTokenService;
         this.cookieSecure = cookieSecure;
     }
 
     @PostMapping("/login")
     public ResponseEntity<LoginResponse> login(@Valid @RequestBody LoginRequest request,
+                                               HttpServletRequest httpRequest,
                                                HttpServletResponse response) {
+        originGuard.check(httpRequest);
         AuthService.LoginResult result = authService.login(request.tenantSlug(), request.email(),
                 request.password());
         setRefreshCookie(response, result.refreshToken());
+        csrfTokenService.issue(response);
         return ResponseEntity.ok(toResponse(result));
+    }
+
+    /** Bootstraps a CSRF token for a browser that already holds a refresh cookie. */
+    @GetMapping("/csrf")
+    public ResponseEntity<CsrfResponse> csrf(HttpServletResponse response) {
+        return ResponseEntity.ok(new CsrfResponse(csrfTokenService.issue(response)));
     }
 
     @PostMapping("/refresh")
@@ -61,11 +73,13 @@ public class AuthController {
             @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken,
             HttpServletRequest request, HttpServletResponse response) {
         originGuard.check(request);
+        csrfTokenService.check(request);
         if (refreshToken == null || refreshToken.isBlank()) {
             throw com.opspilot.common.error.ApiException.unauthorized("No refresh token present");
         }
         AuthService.LoginResult result = authService.refresh(refreshToken);
         setRefreshCookie(response, result.refreshToken());
+        csrfTokenService.issue(response);
         return ResponseEntity.ok(toResponse(result));
     }
 
@@ -74,11 +88,13 @@ public class AuthController {
             @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken,
             HttpServletRequest request, HttpServletResponse response) {
         originGuard.check(request);
+        csrfTokenService.check(request);
         authService.logout(refreshToken);
         ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, "")
                 .httpOnly(true).secure(cookieSecure).sameSite("Strict")
                 .path("/api/v1/auth").maxAge(Duration.ZERO).build();
         response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
+        csrfTokenService.clear(response);
         return ResponseEntity.noContent().build();
     }
 
@@ -117,6 +133,9 @@ public class AuthController {
     }
 
     public record LoginResponse(String accessToken, long expiresIn, UserResponse user) {
+    }
+
+    public record CsrfResponse(String token) {
     }
 
     public record UserResponse(UUID id, UUID tenantId, String tenantSlug, String tenantName,

@@ -25,8 +25,8 @@ Adopt a production-oriented baseline with these constraints:
   ECS JSON logging and OTLP tracing are opt-in profiles so local development remains readable.
 - **Credential abuse has explicit controls.** Failed attempts are persisted and lock the account
   after a configurable threshold. Login and refresh are rate limited per client source. Reuse of
-  a revoked refresh token revokes all remaining active tokens for that user. Rate limiting is
-  deliberately per instance; a gateway or shared store is required for multi-replica limits.
+  a revoked refresh token revokes all remaining active tokens for that user. Rate limiting was
+  initially per instance; ADR 0006 adds an optional Redis-backed store for multi-replica limits.
 - **Browser paths are tested.** A Playwright smoke test logs in and traverses dashboard, ticket
   detail, audit, SLA, and knowledge pages against the packaged jar, failing on browser console
   errors.
@@ -52,21 +52,18 @@ Adopt a production-oriented baseline with these constraints:
 **Negative / trade-offs**
 
 - CI is slower because it runs two database suites, a browser, and a container stack.
-- The in-memory fixed-window limiter is not globally consistent across replicas.
+- The in-memory fixed-window limiter is not globally consistent across replicas (addressed by
+  ADR 0006's optional Redis store).
 - Account lockout is a denial-of-service vector if an attacker targets known usernames; the rate
   limiter and generic error responses reduce, but do not eliminate, that risk.
 - Metrics and tracing add dependencies and configuration surface.
-- Spring MVC 6.2.19 retains two critical advisories (CVE-2026-47884, CVE-2026-47890) whose only
-  published fix is Spring Framework 7 / Boot 4. OpsPilot does not use XSLT or SSE views, so the
-  affected paths are unreachable, but the dependency must be migrated.
-- This baseline still does not make the application production-certified; OIDC/MFA, external
-  rate limiting, load testing, and a full observability stack remain future work.
+- This baseline did not make the application production-certified. The Spring MVC advisories and
+  the deployment gaps were addressed by [ADR 0006](0006-production-deployment-baseline.md);
+  OIDC/MFA and capacity certification remain future work.
 
 ## Future work
 
-- Migrate to Spring Boot 4 / Spring Framework 7 to clear the remaining MVC advisories.
 - OIDC authorization-code + PKCE, MFA, and step-up authentication.
-- Gateway/Redis-backed distributed rate limiting and bot protection.
-- Alert rules and dashboards for outbox lag, 5xx rate, login failures, and SLA breaches.
-- Load and failover testing against PostgreSQL.
+- Bot protection at the edge and gateway-level rate limiting.
+- Capacity and failover certification against production-sized PostgreSQL.
 - Cross-browser Playwright coverage and accessibility checks.

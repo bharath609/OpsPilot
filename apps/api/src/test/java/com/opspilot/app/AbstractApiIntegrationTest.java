@@ -1,10 +1,10 @@
 package com.opspilot.app;
 
-import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.web.client.TestRestTemplate;
+import org.springframework.boot.resttestclient.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -13,6 +13,7 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -209,19 +210,47 @@ abstract class AbstractApiIntegrationTest {
         ResponseEntity<JsonNode> login = post("/api/v1/auth/login", null, null,
                 Map.of("tenantSlug", "acme", "email", "employee2@acme.test", "password", PASSWORD));
         assertEquals(HttpStatus.OK, login.getStatusCode());
-        String first = refreshCookie(login);
+        String first = cookie(login, "opspilot_rt");
+        String firstCsrf = cookie(login, "opspilot_csrf");
 
-        ResponseEntity<JsonNode> rotated = postWithCookie("/api/v1/auth/refresh", first);
+        ResponseEntity<JsonNode> rotated = postWithCookie("/api/v1/auth/refresh", first, firstCsrf);
         assertEquals(HttpStatus.OK, rotated.getStatusCode());
-        String second = refreshCookie(rotated);
+        String second = cookie(rotated, "opspilot_rt");
+        String secondCsrf = cookie(rotated, "opspilot_csrf");
         assertNotEquals(first, second);
+        assertNotEquals(firstCsrf, secondCsrf);
 
-        ResponseEntity<JsonNode> replay = postWithCookie("/api/v1/auth/refresh", first);
+        ResponseEntity<JsonNode> replay = postWithCookie("/api/v1/auth/refresh", first, firstCsrf);
         assertEquals(HttpStatus.UNAUTHORIZED, replay.getStatusCode());
 
-        ResponseEntity<JsonNode> afterReuse = postWithCookie("/api/v1/auth/refresh", second);
+        ResponseEntity<JsonNode> afterReuse = postWithCookie("/api/v1/auth/refresh", second, secondCsrf);
         assertEquals(HttpStatus.UNAUTHORIZED, afterReuse.getStatusCode(),
                 "replay detection must revoke the rotated token too");
+    }
+
+    @Test
+    void refreshWithoutCsrfTokenIsRejected() {
+        ResponseEntity<JsonNode> login = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "employee2@acme.test", "password", PASSWORD));
+        assertEquals(HttpStatus.OK, login.getStatusCode());
+        String refresh = cookie(login, "opspilot_rt");
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refresh);
+        ResponseEntity<String> response = rest.exchange("/api/v1/auth/refresh", HttpMethod.POST,
+                new HttpEntity<>("{}", headers), String.class);
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode(),
+                "refresh must require a matching CSRF token");
+
+        HttpHeaders wrong = new HttpHeaders();
+        wrong.setContentType(MediaType.APPLICATION_JSON);
+        wrong.set(HttpHeaders.COOKIE, "opspilot_rt=" + refresh + "; opspilot_csrf=wrong");
+        wrong.set("X-CSRF-Token", "also-wrong");
+        ResponseEntity<String> mismatched = rest.exchange("/api/v1/auth/refresh", HttpMethod.POST,
+                new HttpEntity<>("{}", wrong), String.class);
+        assertEquals(HttpStatus.FORBIDDEN, mismatched.getStatusCode());
     }
 
     @Test
@@ -255,11 +284,13 @@ abstract class AbstractApiIntegrationTest {
         ResponseEntity<JsonNode> login = post("/api/v1/auth/login", null, null,
                 Map.of("tenantSlug", "acme", "email", "employee2@acme.test", "password", PASSWORD));
         assertEquals(HttpStatus.OK, login.getStatusCode());
-        String refresh = refreshCookie(login);
+        String refresh = cookie(login, "opspilot_rt");
+        String csrf = cookie(login, "opspilot_csrf");
 
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refresh);
+        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refresh + "; opspilot_csrf=" + csrf);
+        headers.set("X-CSRF-Token", csrf);
         headers.set(HttpHeaders.ORIGIN, "https://attacker.example");
         ResponseEntity<String> response = rest.exchange("/api/v1/auth/refresh", HttpMethod.POST,
                 new HttpEntity<>("{}", headers), String.class);
@@ -268,22 +299,29 @@ abstract class AbstractApiIntegrationTest {
                 "CORS/origin guard must reject a cross-site refresh");
     }
 
-    private String refreshCookie(ResponseEntity<?> response) {
-        String setCookie = response.getHeaders().getFirst(HttpHeaders.SET_COOKIE);
-        assertNotNull(setCookie, "expected a refresh cookie");
-        String prefix = "opspilot_rt=";
-        int start = setCookie.indexOf(prefix);
-        assertTrue(start >= 0, "expected opspilot_rt cookie");
-        int end = setCookie.indexOf(';', start);
-        return end < 0
-                ? setCookie.substring(start + prefix.length())
-                : setCookie.substring(start + prefix.length(), end);
+    private String cookie(ResponseEntity<?> response, String name) {
+        List<String> setCookies = response.getHeaders().get(HttpHeaders.SET_COOKIE);
+        assertNotNull(setCookies, "expected a Set-Cookie header");
+        String prefix = name + "=";
+        for (String setCookie : setCookies) {
+            int start = setCookie.indexOf(prefix);
+            if (start < 0) {
+                continue;
+            }
+            int end = setCookie.indexOf(';', start);
+            return end < 0
+                    ? setCookie.substring(start + prefix.length())
+                    : setCookie.substring(start + prefix.length(), end);
+        }
+        throw new AssertionError("expected " + name + " cookie in " + setCookies);
     }
 
-    private ResponseEntity<JsonNode> postWithCookie(String path, String refreshToken) {
+    private ResponseEntity<JsonNode> postWithCookie(String path, String refreshToken, String csrfToken) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
-        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refreshToken);
+        headers.set(HttpHeaders.COOKIE,
+                "opspilot_rt=" + refreshToken + "; opspilot_csrf=" + csrfToken);
+        headers.set("X-CSRF-Token", csrfToken);
         return rest.exchange(path, HttpMethod.POST, new HttpEntity<>("{}", headers), JsonNode.class);
     }
 
@@ -310,11 +348,7 @@ abstract class AbstractApiIntegrationTest {
         if (ifMatch != null) {
             headers.set(HttpHeaders.IF_MATCH, ifMatch);
         }
-        try {
-            String payload = json.writeValueAsString(body);
-            return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(payload, headers), JsonNode.class);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
-            throw new IllegalStateException(ex);
-        }
+        String payload = json.writeValueAsString(body);
+        return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(payload, headers), JsonNode.class);
     }
 }
