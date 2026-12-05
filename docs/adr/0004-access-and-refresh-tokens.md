@@ -18,7 +18,8 @@ a future requirement, but the first release uses local credentials.
 - A **random 256-bit refresh token** is delivered in an `HttpOnly`, `SameSite=Strict` cookie
   scoped to `/api/v1/auth`; `Secure` is enabled via configuration behind HTTPS.
 - Refresh tokens are stored only as SHA-256 hashes and are **rotated on every refresh**; the
-  previous token is revoked. Logout revokes the current token and clears the cookie.
+  previous token is revoked. Reuse of a revoked token revokes the user's remaining active tokens.
+  Logout revokes the current token and clears the cookie.
 - The SPA keeps the access token in `sessionStorage`, not `localStorage`, and silently refreshes
   once on `401`.
 - The API validates the JWT on every request and derives tenant/principal from claims only.
@@ -35,12 +36,12 @@ a future requirement, but the first release uses local credentials.
 - `SameSite=Strict` means cross-site frontends cannot use the cookie flow without redesign.
 - No token revocation list for access tokens; a stolen access token remains valid until expiry.
 - No MFA, device binding, or step-up authentication yet.
-- CSRF is mitigated by `SameSite=Strict` and the narrow cookie path, but a full CSRF-token
-  scheme is still recommended before internet exposure.
+- CSRF is mitigated by `SameSite=Strict`, the narrow cookie path, CORS, and an explicit origin
+  guard, but a full CSRF-token scheme is still recommended before internet exposure.
 
 ## Future work
 
 - OIDC authorization-code + PKCE with an external IdP.
 - MFA/TOTP and recovery codes.
-- Refresh-token family tracking with reuse detection and alerting.
+- Alerting on refresh-token reuse and repeated lockouts.
 - Optional token denylist for high-risk actions.

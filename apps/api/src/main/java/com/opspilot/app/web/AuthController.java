@@ -1,10 +1,12 @@
 package com.opspilot.app.web;
 
+import com.opspilot.app.security.OriginGuard;
 import com.opspilot.common.tenant.TenantContext;
 import com.opspilot.identity.api.AuthService;
 import com.opspilot.identity.api.IdentityApi;
 import com.opspilot.identity.api.Permissions;
 import com.opspilot.organization.api.OrganizationApi;
+import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
@@ -33,12 +35,15 @@ public class AuthController {
 
     private final AuthService authService;
     private final OrganizationApi organization;
+    private final OriginGuard originGuard;
     private final boolean cookieSecure;
 
     public AuthController(AuthService authService, OrganizationApi organization,
+                          OriginGuard originGuard,
                           @Value("${opspilot.auth.cookie-secure:false}") boolean cookieSecure) {
         this.authService = authService;
         this.organization = organization;
+        this.originGuard = originGuard;
         this.cookieSecure = cookieSecure;
     }
 
@@ -54,7 +59,8 @@ public class AuthController {
     @PostMapping("/refresh")
     public ResponseEntity<LoginResponse> refresh(
             @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken,
-            HttpServletResponse response) {
+            HttpServletRequest request, HttpServletResponse response) {
+        originGuard.check(request);
         if (refreshToken == null || refreshToken.isBlank()) {
             throw com.opspilot.common.error.ApiException.unauthorized("No refresh token present");
         }
@@ -66,7 +72,8 @@ public class AuthController {
     @PostMapping("/logout")
     public ResponseEntity<Void> logout(
             @CookieValue(name = REFRESH_COOKIE, required = false) String refreshToken,
-            HttpServletResponse response) {
+            HttpServletRequest request, HttpServletResponse response) {
+        originGuard.check(request);
         authService.logout(refreshToken);
         ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, "")
                 .httpOnly(true).secure(cookieSecure).sameSite("Strict")

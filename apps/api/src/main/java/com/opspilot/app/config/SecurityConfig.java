@@ -3,10 +3,13 @@ package com.opspilot.app.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.opspilot.app.security.ApiAccessDeniedHandler;
 import com.opspilot.app.security.ApiAuthenticationEntryPoint;
+import com.opspilot.app.security.ClientIpResolver;
 import com.opspilot.app.security.IdempotencyFilter;
 import com.opspilot.app.security.JwtAuthenticationFilter;
 import com.opspilot.app.security.JwtService;
+import com.opspilot.app.security.LoginRateLimitFilter;
 import com.opspilot.common.idempotency.IdempotencyRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
 import org.springframework.context.annotation.Bean;
@@ -19,10 +22,13 @@ import org.springframework.security.config.annotation.web.configuration.EnableWe
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.header.writers.ReferrerPolicyHeaderWriter;
+import org.springframework.security.web.header.writers.StaticHeadersWriter;
 import org.springframework.web.cors.CorsConfiguration;
 import org.springframework.web.cors.CorsConfigurationSource;
 import org.springframework.web.cors.UrlBasedCorsConfigurationSource;
 
+import java.time.Clock;
 import java.util.Arrays;
 import java.util.List;
 
@@ -33,6 +39,7 @@ public class SecurityConfig {
     @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
                                                    JwtAuthenticationFilter jwtAuthenticationFilter,
+                                                   LoginRateLimitFilter loginRateLimitFilter,
                                                    IdempotencyFilter idempotencyFilter,
                                                    ObjectMapper objectMapper) throws Exception {
         http
@@ -41,7 +48,8 @@ public class SecurityConfig {
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/**").permitAll()
-                        .requestMatchers("/actuator/health", "/actuator/info").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info",
+                                "/actuator/prometheus").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/public/**").permitAll()
                         .requestMatchers("/", "/index.html", "/favicon.ico", "/assets/**",
@@ -54,16 +62,39 @@ public class SecurityConfig {
                         .authenticationEntryPoint(new ApiAuthenticationEntryPoint(objectMapper))
                         .accessDeniedHandler(new ApiAccessDeniedHandler(objectMapper)))
                 .headers(headers -> headers
-                        .frameOptions(frame -> frame.sameOrigin())
-                        .contentTypeOptions(Customizer.withDefaults()))
+                        .frameOptions(frame -> frame.deny())
+                        .contentTypeOptions(Customizer.withDefaults())
+                        .referrerPolicy(referrer -> referrer.policy(
+                                ReferrerPolicyHeaderWriter.ReferrerPolicy.NO_REFERRER))
+                        .httpStrictTransportSecurity(hsts -> hsts
+                                .includeSubDomains(true)
+                                .maxAgeInSeconds(31536000))
+                        .contentSecurityPolicy(csp -> csp.policyDirectives(
+                                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+                                        + "img-src 'self' data:; font-src 'self' data:; connect-src 'self'; "
+                                        + "frame-ancestors 'none'; base-uri 'self'; form-action 'self'; "
+                                        + "object-src 'none'"))
+                        .addHeaderWriter(new StaticHeadersWriter("Permissions-Policy",
+                                "camera=(), microphone=(), geolocation=(), payment=(), usb=()")))
+                .addFilterBefore(loginRateLimitFilter, UsernamePasswordAuthenticationFilter.class)
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterAfter(idempotencyFilter, JwtAuthenticationFilter.class);
+                .addFilterAfter(idempotencyFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 
     @Bean
     public JwtAuthenticationFilter jwtAuthenticationFilter(JwtService jwtService) {
         return new JwtAuthenticationFilter(jwtService);
+    }
+
+    @Bean
+    public LoginRateLimitFilter loginRateLimitFilter(
+            ObjectMapper objectMapper, MeterRegistry meterRegistry, ClientIpResolver clientIpResolver,
+            Clock clock,
+            @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
+            @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit) {
+        return new LoginRateLimitFilter(objectMapper, meterRegistry, clientIpResolver, clock,
+                loginLimit, refreshLimit);
     }
 
     @Bean
@@ -88,8 +119,17 @@ public class SecurityConfig {
     }
 
     @Bean
+    public FilterRegistrationBean<LoginRateLimitFilter> disableRateLimitRegistration(
+            LoginRateLimitFilter filter) {
+        FilterRegistrationBean<LoginRateLimitFilter> registration = new FilterRegistrationBean<>(filter);
+        registration.setEnabled(false);
+        return registration;
+    }
+
+    @Bean
     public CorsConfigurationSource corsConfigurationSource(
-            @Value("${opspilot.web.allowed-origins:http://localhost:5173}") String allowedOrigins) {
+            @Value("${opspilot.web.allowed-origins:http://localhost:5173,http://localhost:8080}")
+            String allowedOrigins) {
         CorsConfiguration configuration = new CorsConfiguration();
         configuration.setAllowedOrigins(Arrays.stream(allowedOrigins.split(",")).map(String::trim).toList());
         configuration.setAllowedMethods(List.of("GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"));

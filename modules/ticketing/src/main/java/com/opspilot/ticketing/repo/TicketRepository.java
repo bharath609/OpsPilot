@@ -28,8 +28,9 @@ public interface TicketRepository extends JpaRepository<Ticket, UUID> {
               and (:assigneeId is null or t.assigneeId = :assigneeId)
               and (:teamId is null or t.teamId = :teamId)
               and (:requesterId is null or t.requesterId = :requesterId)
-              and (:before is null or t.updatedAt < :before)
-              and (:search is null or lower(t.summary) like lower(concat('%', :search, '%')))
+              and t.updatedAt < :before
+              and lower(t.summary)
+                  like lower(concat('%', cast(:search as string), '%'))
               and (
                    :scopeAll = true
                    or (:scopeRequester = true and t.requesterId = :userId)

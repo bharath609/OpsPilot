@@ -54,30 +54,31 @@ Rules:
 ## Request lifecycle
 
 1. `CorrelationIdFilter` assigns/propagates a correlation id into MDC and the response.
-2. `JwtAuthenticationFilter` validates the bearer token, then binds `TenantContext` and
+2. `LoginRateLimitFilter` rejects excess login/refresh attempts before credential work begins.
+3. `JwtAuthenticationFilter` validates the bearer token, then binds `TenantContext` and
    `CurrentUserContext`; both are cleared in a `finally` block.
-3. The controller delegates to a module service. Services re-check permissions; tenant ids are
+4. The controller delegates to a module service. Services re-check permissions; tenant ids are
    always required from context.
-4. The service mutates aggregates in a transaction, records an audit event, and writes outbox
+5. The service mutates aggregates in a transaction, records an audit event, and writes outbox
    rows in the same transaction.
-5. The controller maps the result to a DTO and, for versioned resources, sets `ETag`.
-6. Exceptions are translated by `ApiExceptionHandler` into `application/problem+json` with
+6. The controller maps the result to a DTO and, for versioned resources, sets `ETag`.
+7. Exceptions are translated by `ProblemDetailsAdvice` into `application/problem+json` with
    `type`, `title`, `status`, `detail`, `code`, and `correlationId`.
 
 ## Data model (principal tables)
 
 ```
-tenants ─┬─< users ──< user_roles >── roles
-         ├─< teams ──< team_members
-         ├─< sla_calendars ──< sla_policies ──< sla_clocks >── tickets
-         ├─< request_catalog_items ──< tickets
-         ├─< tickets ──< ticket_comments
-         ├─< assets ──< asset_models
-         ├─< change_requests ──< change_approvals
-         ├─< knowledge_articles ──< knowledge_revisions
-         ├─< notifications
-         ├─< audit_events
-         └─< outbox_events
+tenant ─┬─< app_user ──< user_role >── role
+        ├─< team ──< team_member
+        ├─< business_calendar ──< sla_policy ──< sla_clock >── ticket
+        ├─< service_catalog_item ──< ticket
+        ├─< ticket ──< ticket_comment
+        ├─< asset ──< asset_model
+        ├─< change_request ──< change_approval
+        ├─< knowledge_article ──< article_revision
+        ├─< notification
+        ├─< audit_event
+        └─< outbox_event
 ```
 
 Every tenant-owned table carries `tenant_id`. Unique constraints are tenant-scoped (for
@@ -123,8 +124,8 @@ stops the SLA clock.
 - **Audit:** an audit row is written in the same transaction as the business change and linked
   to the tenant's previous hash. Tampering with or deleting a row breaks the chain.
 - **Outbox:** business events (`ticket.assigned`, `ticket.status-changed`, `sla.breached`,
-  `change.approved`, …) are rows in `outbox_events` committed atomically with the change. A
-  scheduled relay marks them dispatched and optionally publishes to Kafka. This avoids the
+  `change.approved`, …) are rows in `outbox_event` committed atomically with the change. A
+  scheduled relay marks them published and optionally publishes to Kafka. This avoids the
   dual-write problem without requiring a broker for local runs.
 - **Idempotency:** unsafe HTTP requests may carry an idempotency key; the composition root
   records the key and replays the stored outcome instead of re-applying the command.
@@ -135,10 +136,25 @@ stops the SLA clock.
   choose a tenant.
 - Refresh cookies are scoped to `/api/v1/auth`, `HttpOnly`, `SameSite=Strict`, and `Secure`
   when configured.
-- CORS is restricted to configured origins, with credentials allowed for the refresh flow.
-- Actuator exposes only `health` and `info`; stack traces and exception messages are not
-  returned to clients.
+- CORS is restricted to configured origins, with credentials allowed for the refresh flow, and
+  refresh/logout cross-check the `Origin` header.
+- Failed logins are counted and temporarily lock the account; login/refresh are rate limited per
+  client source.
+- Actuator exposes health probes, `info`, and Prometheus metrics only; stack traces and exception
+  messages are not returned to clients. CSP, HSTS, frame denial, referrer, and permissions
+  headers are set by the API.
 - The SPA hides actions the user cannot perform, but the API is the enforcement point.
+
+## Observability
+
+- Actuator exposes `/actuator/health/liveness`, `/actuator/health/readiness`, and
+  `/actuator/prometheus`. The Prometheus endpoint includes HTTP/JVM metrics plus
+  `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_age_seconds`, and
+  `opspilot_sla_clocks{state=...}`.
+- The `json` profile switches console logging to ECS JSON; the default profile keeps readable
+  logs. The `tracing` profile exports OTLP traces to `OTEL_EXPORTER_OTLP_ENDPOINT`.
+- Request logs carry the correlation id returned by the API and injected by `CorrelationIdFilter`.
+- Dashboards, alert rules, retention, and scrape-network restrictions are deployment concerns.
 
 ## Deployment
 

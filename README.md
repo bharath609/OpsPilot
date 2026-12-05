@@ -6,10 +6,13 @@ incidents and service requests, business-calendar SLA clocks, an auditable ticke
 a service catalogue, assets, change management with a CAB approval record, a knowledge base,
 notifications, and a hash-chained audit trail.
 
-> **Status:** portfolio-grade reference implementation. It is designed to demonstrate sound
-> service-design decisions and working end-to-end flows. It is **not** production-hardened:
-> OIDC/SSO, MFA, attachments, a Kafka consumer, and full operational hardening are explicitly
-> out of scope for this version. See [Known limitations](#known-limitations).
+> **Status:** portfolio-grade reference implementation with a **production-oriented baseline**:
+> the same HTTP suite runs against PostgreSQL via Testcontainers, the API exports Prometheus
+> metrics and health probes, local credentials have account lockout and endpoint rate limiting,
+> refresh-token reuse revokes the family, Playwright smoke tests run in CI, and the runtime image
+> is scanned with Trivy. It is **not production-certified**: OIDC/SSO, MFA, attachments, a Kafka
+> consumer, distributed rate limiting, and load-tested capacity planning remain out of scope.
+> See [Known limitations](#known-limitations).
 
 ---
 
@@ -40,6 +43,8 @@ All of the following are implemented and exercised end to end (HTTP + UI):
   cross-tenant identifiers return `404` so existence is not leaked.
 - Local authentication with Argon2id password hashes, short-lived JWT access tokens, and
   rotating refresh tokens in an `HttpOnly`, `SameSite=Strict` cookie.
+- Persistent account lockout after repeated failures, per-source login/refresh rate limits, and
+  refresh-token reuse detection that revokes the user's active token family.
 - Role-based access control (`EMPLOYEE`, `AGENT`, `LEAD`, `APPROVER`, `ADMIN`) with
   fine-grained permissions and `403` on missing permission.
 - User and team administration, team membership, and tenant profile view.
@@ -75,7 +80,11 @@ All of the following are implemented and exercised end to end (HTTP + UI):
   pending events (Kafka publishing is optional and off by default).
 - RFC 9457 `application/problem+json` errors with a stable `code` and `correlationId`.
 - Optimistic locking with JPA `@Version` and HTTP `ETag` / `If-Match` on ticket mutations.
-- Idempotency support for unsafe requests, correlation IDs, and structured logs.
+- Idempotency support for unsafe requests, correlation IDs, structured logs, and an optional
+  JSON/ECS logging profile.
+- Prometheus metrics (`/actuator/prometheus`), liveness/readiness probes, and optional OTLP
+  tracing. Business gauges cover outbox backlog/age and SLA clock states.
+- CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy` headers.
 - OpenAPI 3 via springdoc (`/v3/api-docs`, `/swagger-ui.html`).
 - Responsive React SPA embedded in the Spring Boot jar for single-artifact deployment.
 
@@ -117,7 +126,8 @@ and SLA calculation. Decisions are recorded as ADRs in [docs/adr](docs/adr).
 | API docs | springdoc-openapi 2.8.6 |
 | Frontend | React 19, TypeScript, React Router 7, Vite 8 — hand-written CSS, no UI kit |
 | Build | Maven multi-module; npm for the SPA |
-| Tests | JUnit 5, Spring Boot Test, MockMvc/TestRestTemplate |
+| Tests | JUnit 5, Spring Boot Test, TestRestTemplate, Testcontainers (PostgreSQL), Playwright |
+| Observability | Micrometer, Prometheus registry, Actuator probes, optional OpenTelemetry tracing |
 
 ---
 
@@ -178,8 +188,8 @@ npm install
 npm run dev
 ```
 
-Vite proxies `/api` to `http://localhost:8080`. The backend allows the dev origin via
-`OPSPILOT_ALLOWED_ORIGINS` (default `http://localhost:5173`).
+Vite proxies `/api` to `http://localhost:8080`. The backend allows the dev and embedded origins
+via `OPSPILOT_ALLOWED_ORIGINS` (default `http://localhost:5173,http://localhost:8080`).
 
 ### Reset the local database
 
@@ -222,13 +232,22 @@ Environment variables override `application.yml`:
 | `SPRING_PROFILES_ACTIVE` | *(none)* | Set to `postgres` for PostgreSQL |
 | `OPSPILOT_JWT_SECRET` | local dev key | HMAC signing key — **must** be replaced outside local dev |
 | `OPSPILOT_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
-| `OPSPILOT_ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated CORS origins |
+| `OPSPILOT_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Comma-separated CORS and cookie-origin allowlist |
+| `OPSPILOT_TRUST_FORWARDED_HEADERS` | `false` | Trust `X-Forwarded-For` only behind a known proxy |
 | `OPSPILOT_SEED` | `true` | Run the idempotent demo seeder |
 | `OPSPILOT_KAFKA_ENABLED` | `false` | Publish outbox events to Kafka when enabled |
 | `OPSPILOT_ACCESS_TTL` | `PT15M` | Access-token lifetime |
+| `OPSPILOT_AUTH_MAX_FAILED` | `5` | Failed logins before the account is temporarily locked |
+| `OPSPILOT_AUTH_LOCK_DURATION` | `PT15M` | Temporary lock duration |
+| `OPSPILOT_LOGIN_RATE_LIMIT` | `10` | Login requests per minute per client source |
+| `OPSPILOT_REFRESH_RATE_LIMIT` | `30` | Refresh requests per minute per client source |
 
 SLA evaluation and outbox relay intervals are configurable under `opspilot.sla` and
 `opspilot.outbox` in `application.yml`.
+
+The `json` profile emits ECS-structured console logs. The `tracing` profile exports OTLP traces
+to `${OTEL_EXPORTER_OTLP_ENDPOINT}`; both are opt-in so local runs stay quiet. In containers,
+`SPRING_PROFILES_ACTIVE=postgres,json` is the default.
 
 ---
 
@@ -275,14 +294,32 @@ A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
 mvn -B test
 ```
 
-The suite currently contains **19 tests**, all passing:
+The suite currently contains **39 tests**, all passing. The PostgreSQL suite requires a running
+Docker-compatible engine; Testcontainers automatically skips it when Docker is unavailable.
 
 - `BusinessCalendarCalculatorTest` — working-hour arithmetic, weekends, and time-zone edges.
 - `TicketingRulesTest` — impact × urgency priority derivation and lifecycle transition rules.
-- `ApiIntegrationTest` — full HTTP scenarios on a random port with an isolated in-memory H2
-  database: login/me, invalid-credential problem details, P1 creation with SLA clock,
-  assign → transition → resolve with `ETag`/`If-Match` and a stale-tag `409`, cross-tenant
-  `404`s, employee ticket scoping, and catalogue write authorization.
+- `H2ApiIntegrationTest` — full HTTP scenarios on a random port with an isolated in-memory H2
+  database: login/me, invalid-credential problem details, lockout, refresh rotation/reuse,
+  P1 creation with SLA clock, assign → transition → resolve with `ETag`/`If-Match` and a
+  stale-tag `409`, cross-tenant `404`s, employee ticket scoping, catalogue authorization,
+  security headers, and Prometheus metrics.
+- `PostgresApiIntegrationTest` — the same HTTP suite plus Flyway and seed verification against a
+  real PostgreSQL 16 container.
+- `LoginRateLimitFilterTest` — fixed-window limits, RFC 9457 `429` responses, and non-auth
+  traffic passthrough.
+
+Browser smoke tests (Playwright, Chromium) run against a packaged jar:
+
+```powershell
+# with the API running on http://localhost:8080
+cd apps\web
+npm run test:e2e
+```
+
+CI runs the Maven suite against H2 and PostgreSQL, executes the Playwright smoke test against
+the packaged jar, builds and scans the runtime image, then starts the PostgreSQL compose stack
+and verifies login plus a report request end to end.
 
 ---
 
@@ -296,7 +333,7 @@ scripts/
   build-all.ps1                Build web → embed → package API jar
 apps/
   api/                         Spring Boot application + Flyway + seed
-  web/                         React SPA (Vite)
+  web/                         React SPA (Vite) + Playwright smoke tests
 modules/
   common/ organization/ identity/ audit/ notification/ sla/ ticketing/ knowledge/ assets/
 docs/
@@ -305,7 +342,7 @@ docs/
   security/threat-model.md
   runbook.md
 platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
-.github/workflows/ci.yml       Build, test, package
+.github/workflows/ci.yml       Test, browser smoke, container scan, compose verification
 ```
 
 ---
@@ -316,13 +353,18 @@ Implemented:
 
 - Argon2id password hashing; passwords and refresh tokens are never stored in plaintext.
 - Refresh tokens are random 256-bit values, stored only as SHA-256 hashes, rotated on every
-  refresh, revoked on logout, and delivered in an `HttpOnly`/`SameSite=Strict` cookie.
+  refresh, revoked on logout, and delivered in an `HttpOnly`/`SameSite=Strict` cookie. Reusing a
+  revoked token revokes the user's remaining active tokens.
+- Failed logins are persisted; five failures lock the account for 15 minutes by default.
+  Login/refresh endpoints are rate limited per client source, and cross-site cookie requests are
+  rejected by CORS plus an explicit origin guard.
 - JWT access tokens are short lived (15 minutes by default) and carry tenant and role claims.
 - Tenant scoping is enforced in repositories and service boundaries; context is cleared in a
   `finally` block to avoid thread-pool leakage.
 - Permission checks at the controller/service boundary; front-end visibility is cosmetic only.
 - Audit entries are chained; a modified or deleted row breaks hash continuity.
-- RFC 9457 errors avoid stack traces; Actuator exposes only `health` and `info`.
+- RFC 9457 errors avoid stack traces. Actuator exposes health probes, info, and Prometheus
+  metrics only; CSP, HSTS, frame denial, referrer, and permissions headers are set by the API.
 
 See [docs/security/threat-model.md](docs/security/threat-model.md) for assets, trust boundaries,
 and residual risks.
@@ -337,15 +379,23 @@ These are deliberate scope boundaries, not hidden failures:
 - **No attachments or email ingestion.** Ticket comments are text only.
 - **Outbox relay is in-process.** Events are persisted transactionally and drained by a
   scheduled relay; a real Kafka consumer and dead-letter handling are not included.
-- **No production observability stack.** Logs and Actuator health are present; metrics,
-  tracing, and dashboards are not configured.
+- **Observability is baseline, not a full stack.** The API exports Prometheus metrics, health
+  probes, and optional OTLP traces, but no dashboards, alert rules, log aggregation, or SLOs are
+  shipped. Keep rate limiting in a gateway once multiple replicas share traffic; the built-in
+  limiter is per instance.
 - **No horizontal-scaling tuning.** The outbox relay and SLA evaluator assume a single writer;
   running multiple replicas requires leader election or partitioning.
-- **H2 file database locally.** PostgreSQL is supported via the `postgres` profile and compose,
-  but has not been load-tested.
+- **H2 file database locally.** PostgreSQL 16 is exercised by Testcontainers and compose, but
+  capacity and failover have not been load-tested.
 - **No full-text search engine.** Ticket search is a bounded database query.
-- **Front-end tests are not included.** The SPA is type-checked and production-built in CI.
-- **No rate limiting or WAF.** Put a gateway in front for internet-facing deployment.
+- **Browser coverage is a smoke suite.** Playwright covers the primary login/dashboard/ticket/
+  audit flow; it is not a cross-browser regression suite.
+- **Two residual Spring Framework CVEs.** Trivy is clean after the runtime dependency patches
+  except CVE-2026-47884 and CVE-2026-47890 in Spring MVC 6.2.19, which are fixed only in
+  Spring Framework 7 / Boot 4. OpsPilot does not use XSLT or SSE views, so the affected code
+  paths are not reachable; the Boot 4 migration is tracked as future work. Tomcat, Jackson,
+  PostgreSQL JDBC, Snappy, LZ4, and BouncyCastle are pinned ahead of the Boot BOM in `pom.xml`.
+- **No WAF or bot protection.** Put a gateway in front for internet-facing deployment.
 - **Demo data is enabled by default locally.** Set `OPSPILOT_SEED=false` outside demos.
 
 ---
@@ -356,9 +406,10 @@ These are deliberate scope boundaries, not hidden failures:
 docker compose -f platform/docker/compose.yaml up --build
 ```
 
-This starts PostgreSQL 16 and the API on <http://localhost:8080> with the `postgres` profile,
-Flyway migrations, and the demo seed. Override `OPSPILOT_JWT_SECRET` and
-`OPSPILOT_COOKIE_SECURE` before using it anywhere real.
+This starts PostgreSQL 16 and the API on <http://localhost:8080> with the `postgres,json`
+profiles, Flyway migrations, ECS JSON logs, and the demo seed. CI also builds the image, scans it
+with Trivy, then verifies login and a dashboard report against the compose stack. Override
+`OPSPILOT_JWT_SECRET` and `OPSPILOT_COOKIE_SECURE` before using it anywhere real.
 
 ---
 
@@ -371,4 +422,5 @@ Flyway migrations, and the demo seed. Override `OPSPILOT_JWT_SECRET` and
 - ADRs: [modular monolith](docs/adr/0001-modular-monolith.md) ·
   [tenant isolation](docs/adr/0002-shared-schema-tenant-isolation.md) ·
   [transactional outbox](docs/adr/0003-transactional-outbox.md) ·
-  [token strategy](docs/adr/0004-access-and-refresh-tokens.md)
+  [token strategy](docs/adr/0004-access-and-refresh-tokens.md) ·
+  [production baseline](docs/adr/0005-production-baseline.md)

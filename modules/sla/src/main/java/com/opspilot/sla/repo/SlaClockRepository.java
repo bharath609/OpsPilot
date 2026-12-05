@@ -19,4 +19,6 @@ public interface SlaClockRepository extends JpaRepository<SlaClock, UUID> {
     List<SlaClock> findByTenantId(UUID tenantId);
 
     long countByTenantIdAndStatus(UUID tenantId, String status);
+
+    long countByStatus(String status);
 }

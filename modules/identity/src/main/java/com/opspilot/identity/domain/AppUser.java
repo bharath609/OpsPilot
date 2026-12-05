@@ -13,6 +13,7 @@ import jakarta.persistence.Table;
 import jakarta.persistence.UniqueConstraint;
 import jakarta.persistence.Version;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.HashSet;
 import java.util.Set;
@@ -45,6 +46,12 @@ public class AppUser {
 
     @Column(nullable = false, length = 40)
     private String status;
+
+    @Column(name = "failed_login_attempts", nullable = false)
+    private int failedLoginAttempts;
+
+    @Column(name = "locked_until")
+    private Instant lockedUntil;
 
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(name = "user_role",
@@ -102,6 +109,40 @@ public class AppUser {
 
     public Set<Role> getRoles() {
         return roles;
+    }
+
+    public int getFailedLoginAttempts() {
+        return failedLoginAttempts;
+    }
+
+    public Instant getLockedUntil() {
+        return lockedUntil;
+    }
+
+    public boolean isLocked(Instant now) {
+        return lockedUntil != null && lockedUntil.isAfter(now);
+    }
+
+    /**
+     * Records a failed credential attempt. The lock expires automatically; a
+     * failure after expiry starts a fresh counting window.
+     */
+    public void recordFailedLogin(Instant now, int maxAttempts, Duration lockDuration) {
+        if (lockedUntil != null && !lockedUntil.isAfter(now)) {
+            failedLoginAttempts = 0;
+            lockedUntil = null;
+        }
+        failedLoginAttempts++;
+        if (failedLoginAttempts >= maxAttempts) {
+            lockedUntil = now.plus(lockDuration);
+        }
+        updatedAt = now;
+    }
+
+    public void recordSuccessfulLogin(Instant now) {
+        failedLoginAttempts = 0;
+        lockedUntil = null;
+        updatedAt = now;
     }
 
     public void addRole(Role role) {

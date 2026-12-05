@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   build:
-    name: Build and test
+    name: Build, test, and browser smoke
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -43,7 +43,7 @@ jobs:
           mkdir -p apps/api/src/main/resources/static
           cp -r apps/web/dist/. apps/api/src/main/resources/static/
 
-      - name: Test and package
+      - name: Test and package (H2 + PostgreSQL Testcontainers)
         run: mvn -B verify
 
       - name: Upload application jar
@@ -53,3 +53,106 @@ jobs:
           path: apps/api/target/opspilot-api-*.jar
           if-no-files-found: error
           retention-days: 14
+
+      - name: Install Playwright Chromium
+        working-directory: apps/web
+        run: npx playwright install --with-deps chromium
+
+      - name: Browser smoke against the packaged jar
+        working-directory: apps/web
+        env:
+          OPSPILOT_BASE_URL: http://localhost:8080
+          OPSPILOT_DB_URL: jdbc:h2:mem:opspilot-e2e;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;DB_CLOSE_DELAY=-1
+          OPSPILOT_DB_DRIVER: org.h2.Driver
+          OPSPILOT_DB_USER: sa
+          OPSPILOT_DB_PASSWORD: ""
+          OPSPILOT_JWT_SECRET: ci-only-signing-key-that-is-long-enough-for-hmac-sha256
+          OPSPILOT_SEED: "true"
+          OPSPILOT_COOKIE_SECURE: "false"
+        run: |
+          set -euo pipefail
+          java -jar ../../apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar > /tmp/opspilot.log 2>&1 &
+          API_PID=$!
+          trap 'kill "$API_PID" 2>/dev/null || true' EXIT
+          ready=false
+          for attempt in $(seq 1 60); do
+            if curl -fsS http://localhost:8080/actuator/health >/dev/null; then
+              ready=true
+              break
+            fi
+            sleep 2
+          done
+          if [ "$ready" != true ]; then
+            cat /tmp/opspilot.log
+            exit 1
+          fi
+          npm run test:e2e
+
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: |
+            apps/web/playwright-report
+            apps/web/test-results
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Show API log on failure
+        if: failure()
+        run: tail -n 200 /tmp/opspilot.log
+
+  container:
+    name: Container build, scan, and PostgreSQL smoke
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build runtime image
+        run: docker build -f platform/docker/Dockerfile -t opspilot:ci .
+
+      - name: Scan image for vulnerabilities
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: opspilot:ci
+          format: table
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "0"
+
+      - name: Start PostgreSQL stack
+        env:
+          OPSPILOT_DB_PASSWORD: ci-postgres-password
+          OPSPILOT_JWT_SECRET: ci-only-compose-signing-key-that-is-long-enough
+        run: docker compose -f platform/docker/compose.yaml up -d --build
+
+      - name: Verify container against PostgreSQL
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl -fsS http://localhost:8080/actuator/health >/dev/null; then
+              break
+            fi
+            sleep 2
+          done
+          curl -fsS http://localhost:8080/ | grep -q "OpsPilot"
+          TOKEN=$(curl -fsS -X POST http://localhost:8080/api/v1/auth/login \
+            -H "Content-Type: application/json" \
+            -d '{"tenantSlug":"acme","email":"lead@acme.test","password":"Passw0rd!"}' \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["accessToken"])')
+          curl -fsS http://localhost:8080/api/v1/reports/dashboard \
+            -H "Authorization: Bearer ${TOKEN}" | python3 -m json.tool > /tmp/dashboard.json
+          cat /tmp/dashboard.json
+
+      - name: Dump container logs on failure
+        if: failure()
+        run: docker compose -f platform/docker/compose.yaml logs --no-color
+
+      - name: Stop PostgreSQL stack
+        if: always()
+        env:
+          OPSPILOT_DB_PASSWORD: ci-postgres-password
+          OPSPILOT_JWT_SECRET: ci-only-compose-signing-key-that-is-long-enough
+        run: docker compose -f platform/docker/compose.yaml down -v

@@ -19,7 +19,8 @@ RUN mvn -B -DskipTests package
 
 # ---- Runtime ------------------------------------------------------------ #
 FROM eclipse-temurin:21-jre-alpine
-RUN apk add --no-cache curl \
+RUN apk upgrade --no-cache \
+    && apk add --no-cache curl \
     && addgroup -S opspilot \
     && adduser -S opspilot -G opspilot
 WORKDIR /app

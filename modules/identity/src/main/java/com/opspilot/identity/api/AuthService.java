@@ -6,6 +6,9 @@ import com.opspilot.identity.domain.RefreshToken;
 import com.opspilot.identity.repo.AppUserRepository;
 import com.opspilot.identity.repo.RefreshTokenRepository;
 import com.opspilot.organization.api.OrganizationApi;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -30,6 +33,7 @@ import java.util.UUID;
 @Service
 public class AuthService {
 
+    private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static final Duration REFRESH_TTL = Duration.ofDays(30);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -39,43 +43,73 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final TokenIssuer tokenIssuer;
     private final Clock clock;
+    private final int maxFailedAttempts;
+    private final Duration lockDuration;
 
     public AuthService(AppUserRepository users, RefreshTokenRepository refreshTokens,
                        OrganizationApi organization, PasswordEncoder passwordEncoder,
-                       TokenIssuer tokenIssuer, Clock clock) {
+                       TokenIssuer tokenIssuer, Clock clock,
+                       @Value("${opspilot.auth.max-failed-attempts:5}") int maxFailedAttempts,
+                       @Value("${opspilot.auth.lock-duration:PT15M}") Duration lockDuration) {
         this.users = users;
         this.refreshTokens = refreshTokens;
         this.organization = organization;
         this.passwordEncoder = passwordEncoder;
         this.tokenIssuer = tokenIssuer;
         this.clock = clock;
+        this.maxFailedAttempts = maxFailedAttempts;
+        this.lockDuration = lockDuration;
     }
 
-    @Transactional
+    /**
+     * Failed attempts commit even though the request fails, so lockout state
+     * survives. Successful logins clear the failure counter.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
     public LoginResult login(String tenantSlug, String email, String password) {
         OrganizationApi.TenantView tenant = organization.requireTenantBySlug(tenantSlug);
         AppUser user = users.findByTenantIdAndEmailIgnoreCase(tenant.id(), email)
                 .orElseThrow(() -> ApiException.unauthorized("Unknown tenant or invalid credentials"));
-        if (!"ACTIVE".equals(user.getStatus()) || !passwordEncoder.matches(password, user.getPasswordHash())) {
+        Instant now = clock.instant();
+        if (user.isLocked(now)) {
             throw ApiException.unauthorized("Unknown tenant or invalid credentials");
         }
-        Instant now = clock.instant();
+        if (!"ACTIVE".equals(user.getStatus()) || !passwordEncoder.matches(password, user.getPasswordHash())) {
+            user.recordFailedLogin(now, maxFailedAttempts, lockDuration);
+            users.save(user);
+            throw ApiException.unauthorized("Unknown tenant or invalid credentials");
+        }
+        user.recordSuccessfulLogin(now);
+        users.save(user);
         String refresh = createRefreshToken(user, now);
         return new LoginResult(tokenIssuer.issue(toView(user), now), tokenIssuer.accessTokenTtlSeconds(),
                 refresh, toView(user));
     }
 
-    @Transactional
+    /**
+     * Refresh tokens rotate on every use. Presenting an already-revoked token
+     * is treated as replay and revokes the whole token family for that user.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
     public LoginResult refresh(String rawRefreshToken) {
         Instant now = clock.instant();
         RefreshToken existing = refreshTokens.findByTokenHash(hash(rawRefreshToken))
                 .orElseThrow(() -> ApiException.unauthorized("Invalid refresh token"));
-        if (!existing.isActive(now)) {
+        if (existing.getRevokedAt() != null) {
+            int revoked = refreshTokens.revokeAllForUser(existing.getUserId(), now);
+            log.warn("Refresh token reuse detected for user {}; revoked {} active tokens",
+                    existing.getUserId(), revoked);
+            throw ApiException.unauthorized("Refresh token expired or revoked");
+        }
+        if (!existing.getExpiresAt().isAfter(now)) {
             throw ApiException.unauthorized("Refresh token expired or revoked");
         }
         AppUser user = users.findById(existing.getUserId())
                 .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
-                .orElseThrow(() -> ApiException.unauthorized("User is not active"));
+                .orElseGet(() -> {
+                    refreshTokens.revokeAllForUser(existing.getUserId(), now);
+                    throw ApiException.unauthorized("User is not active");
+                });
         existing.revoke(now);
         String rotated = createRefreshToken(user, now);
         return new LoginResult(tokenIssuer.issue(toView(user), now), tokenIssuer.accessTokenTtlSeconds(),

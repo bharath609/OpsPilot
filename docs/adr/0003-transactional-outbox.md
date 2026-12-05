@@ -17,10 +17,10 @@ A Kafka broker is optional for local development and demo use.
 
 Use a **transactional outbox**:
 
-- `outbox_events` rows are written in the same transaction as the business change.
+- `outbox_event` rows are written in the same transaction as the business change.
 - Each row records event type, aggregate type/id, JSON payload, creation time, and dispatch
   state.
-- A scheduled relay drains pending rows in small batches, marks them dispatched, and optionally
+- A scheduled relay drains pending rows in small batches, marks them published, and optionally
   publishes to Kafka when `OPSPILOT_KAFKA_ENABLED=true`.
 - Consumers must be idempotent because delivery is at-least-once.
 

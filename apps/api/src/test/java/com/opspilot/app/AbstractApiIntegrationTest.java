@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.client.TestRestTemplate;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
@@ -12,7 +11,6 @@ import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
-import org.springframework.test.context.ActiveProfiles;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,17 +18,16 @@ import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * End-to-end HTTP tests against the seeded demo tenants. These exercise the
  * security filter chain, tenant isolation, RBAC, SLA clock creation, and the
- * ETag/optimistic-locking contract.
+ * ETag/optimistic-locking contract. Subclasses supply the database.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-@ActiveProfiles("test")
-class ApiIntegrationTest {
+abstract class AbstractApiIntegrationTest {
 
     private static final String PASSWORD = "Passw0rd!";
 
@@ -191,6 +188,103 @@ class ApiIntegrationTest {
                 "description", "Employees cannot manage the catalogue.",
                 "category", "Test"));
         assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode());
+    }
+
+    @Test
+    void repeatedFailedLoginsLockTheAccount() {
+        for (int attempt = 1; attempt <= 5; attempt++) {
+            ResponseEntity<JsonNode> failed = post("/api/v1/auth/login", null, null,
+                    Map.of("tenantSlug", "acme", "email", "approver@acme.test",
+                            "password", "wrong-password-" + attempt));
+            assertEquals(HttpStatus.UNAUTHORIZED, failed.getStatusCode());
+        }
+        ResponseEntity<JsonNode> locked = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "approver@acme.test", "password", PASSWORD));
+        assertEquals(HttpStatus.UNAUTHORIZED, locked.getStatusCode());
+        assertEquals("unauthorized", locked.getBody().get("code").asText());
+    }
+
+    @Test
+    void refreshTokenReuseRevokesTheTokenFamily() {
+        ResponseEntity<JsonNode> login = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "employee2@acme.test", "password", PASSWORD));
+        assertEquals(HttpStatus.OK, login.getStatusCode());
+        String first = refreshCookie(login);
+
+        ResponseEntity<JsonNode> rotated = postWithCookie("/api/v1/auth/refresh", first);
+        assertEquals(HttpStatus.OK, rotated.getStatusCode());
+        String second = refreshCookie(rotated);
+        assertNotEquals(first, second);
+
+        ResponseEntity<JsonNode> replay = postWithCookie("/api/v1/auth/refresh", first);
+        assertEquals(HttpStatus.UNAUTHORIZED, replay.getStatusCode());
+
+        ResponseEntity<JsonNode> afterReuse = postWithCookie("/api/v1/auth/refresh", second);
+        assertEquals(HttpStatus.UNAUTHORIZED, afterReuse.getStatusCode(),
+                "replay detection must revoke the rotated token too");
+    }
+
+    @Test
+    void securityHeadersAreSetOnTheSpa() {
+        ResponseEntity<String> response = rest.getForEntity("/", String.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        HttpHeaders headers = response.getHeaders();
+        assertEquals("DENY", headers.getFirst("X-Frame-Options"));
+        assertEquals("no-referrer", headers.getFirst("Referrer-Policy"));
+        assertNotNull(headers.getFirst("Content-Security-Policy"));
+        assertTrue(headers.getFirst("Content-Security-Policy").contains("frame-ancestors 'none'"));
+        assertNotNull(headers.getFirst("Permissions-Policy"));
+    }
+
+    @Test
+    void prometheusExposesBusinessMetrics() {
+        ResponseEntity<String> response = rest.getForEntity("/actuator/prometheus", String.class);
+        assertEquals(HttpStatus.OK, response.getStatusCode());
+        String body = response.getBody();
+        assertNotNull(body);
+        assertTrue(body.contains("opspilot_outbox_pending"),
+                "outbox backlog metric must be exported");
+        assertTrue(body.contains("opspilot_sla_clocks"),
+                "SLA clock state metrics must be exported");
+        assertTrue(body.contains("http_server_requests"),
+                "HTTP server metrics must be exported");
+    }
+
+    @Test
+    void refreshRejectsAnUntrustedOrigin() {
+        ResponseEntity<JsonNode> login = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "employee2@acme.test", "password", PASSWORD));
+        assertEquals(HttpStatus.OK, login.getStatusCode());
+        String refresh = refreshCookie(login);
+
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refresh);
+        headers.set(HttpHeaders.ORIGIN, "https://attacker.example");
+        ResponseEntity<String> response = rest.exchange("/api/v1/auth/refresh", HttpMethod.POST,
+                new HttpEntity<>("{}", headers), String.class);
+
+        assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode(),
+                "CORS/origin guard must reject a cross-site refresh");
+    }
+
+    private String refreshCookie(ResponseEntity<?> response) {
+        String setCookie = response.getHeaders().getFirst(HttpHeaders.SET_COOKIE);
+        assertNotNull(setCookie, "expected a refresh cookie");
+        String prefix = "opspilot_rt=";
+        int start = setCookie.indexOf(prefix);
+        assertTrue(start >= 0, "expected opspilot_rt cookie");
+        int end = setCookie.indexOf(';', start);
+        return end < 0
+                ? setCookie.substring(start + prefix.length())
+                : setCookie.substring(start + prefix.length(), end);
+    }
+
+    private ResponseEntity<JsonNode> postWithCookie(String path, String refreshToken) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.set(HttpHeaders.COOKIE, "opspilot_rt=" + refreshToken);
+        return rest.exchange(path, HttpMethod.POST, new HttpEntity<>("{}", headers), JsonNode.class);
     }
 
     private JsonNode login(String tenantSlug, String email) {

@@ -1,0 +1,6 @@
+# Structured JSON logs for containers and log collectors.
+# Activate with: SPRING_PROFILES_ACTIVE=postgres,json
+logging:
+  structured:
+    format:
+      console: ecs

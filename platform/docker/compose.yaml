@@ -21,7 +21,7 @@ services:
       context: ../..
       dockerfile: platform/docker/Dockerfile
     environment:
-      SPRING_PROFILES_ACTIVE: postgres
+      SPRING_PROFILES_ACTIVE: postgres,json
       OPSPILOT_DB_URL: jdbc:postgresql://db:5432/opspilot
       OPSPILOT_DB_USER: opspilot
       OPSPILOT_DB_PASSWORD: ${OPSPILOT_DB_PASSWORD:-opspilot}

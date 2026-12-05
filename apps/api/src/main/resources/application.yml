@@ -37,10 +37,19 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
   endpoint:
     health:
       show-details: never
+      probes:
+        enabled: true
+  metrics:
+    tags:
+      application: opspilot
+  prometheus:
+    metrics:
+      export:
+        enabled: true
 
 springdoc:
   swagger-ui:
@@ -55,8 +64,14 @@ opspilot:
     issuer: opspilot
   auth:
     cookie-secure: ${OPSPILOT_COOKIE_SECURE:false}
+    max-failed-attempts: ${OPSPILOT_AUTH_MAX_FAILED:5}
+    lock-duration: ${OPSPILOT_AUTH_LOCK_DURATION:PT15M}
+    rate-limit:
+      login-per-minute: ${OPSPILOT_LOGIN_RATE_LIMIT:10}
+      refresh-per-minute: ${OPSPILOT_REFRESH_RATE_LIMIT:30}
   web:
-    allowed-origins: ${OPSPILOT_ALLOWED_ORIGINS:http://localhost:5173}
+    allowed-origins: ${OPSPILOT_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
+    trust-forwarded-headers: ${OPSPILOT_TRUST_FORWARDED_HEADERS:false}
   seed:
     enabled: ${OPSPILOT_SEED:true}
   kafka:

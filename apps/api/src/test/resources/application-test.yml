@@ -18,6 +18,13 @@ opspilot:
     access-ttl: PT15M
   auth:
     cookie-secure: false
+    max-failed-attempts: 5
+    lock-duration: PT15M
+    rate-limit:
+      login-per-minute: 1000
+      refresh-per-minute: 1000
+  web:
+    allowed-origins: http://localhost:5173,http://localhost:8080
   seed:
     enabled: true
   kafka:

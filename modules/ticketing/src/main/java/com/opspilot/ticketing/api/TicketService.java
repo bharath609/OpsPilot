@@ -156,7 +156,9 @@ public class TicketService implements TicketQueryApi {
         CurrentUser user = CurrentUserContext.require();
         UUID tenantId = TenantContext.require();
         int bounded = Math.max(1, Math.min(limit, 100));
-        Instant before = (cursor == null || cursor.isBlank()) ? null : CursorCodec.decode(cursor).timestamp();
+        Instant before = (cursor == null || cursor.isBlank())
+                ? Instant.parse("9999-12-31T23:59:59Z")
+                : CursorCodec.decode(cursor).timestamp();
 
         boolean scopeAll = user.isAdmin() || user.hasAnyRole("LEAD", "APPROVER");
         boolean scopeAgent = !scopeAll && user.hasAnyRole("AGENT");
@@ -184,7 +186,7 @@ public class TicketService implements TicketQueryApi {
                 filter.teamId(),
                 requesterId,
                 before,
-                filter.search() == null || filter.search().isBlank() ? null : filter.search().trim(),
+                filter.search() == null ? "" : filter.search().trim(),
                 scopeAll, scopeRequester, scopeAgent, user.id(), teamIds,
                 PageRequest.of(0, bounded + 1));
 

@@ -1,0 +1,9 @@
+# OpenTelemetry export. Activate with SPRING_PROFILES_ACTIVE=postgres,json,tracing
+# and point OTEL_EXPORTER_OTLP_ENDPOINT at a collector.
+management:
+  tracing:
+    sampling:
+      probability: ${OPSPILOT_TRACE_SAMPLE:1.0}
+  otlp:
+    tracing:
+      endpoint: ${OTEL_EXPORTER_OTLP_ENDPOINT:http://localhost:4318/v1/traces}

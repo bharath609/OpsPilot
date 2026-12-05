@@ -55,6 +55,11 @@ POST /auth/logout         # revokes the refresh token and clears the cookie
 GET  /auth/me             # current principal and effective permissions
 ```
 
+Refresh and logout reject an unexpected `Origin` header. Reusing an already-rotated refresh
+token revokes the user's remaining active tokens, so the client must log in again. Five failed
+logins lock the account temporarily by default, and login/refresh calls are rate limited per
+client source.
+
 ## Errors — RFC 9457
 
 Errors use `application/problem+json`:
@@ -77,6 +82,7 @@ Errors use `application/problem+json`:
 | 403 | `forbidden` | Authenticated but lacking permission |
 | 404 | `not_found` | Missing resource **or** cross-tenant id |
 | 409 | `conflict` | Stale version, duplicate, or illegal transition |
+| 429 | `rate_limited` | Authentication rate limit; honor `Retry-After` |
 | 500 | `internal_error` | Unexpected failure; correlate with logs |
 
 ## Pagination
