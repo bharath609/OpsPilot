@@ -238,7 +238,11 @@ Environment variables override `application.yml`:
 | `OPSPILOT_DB_URL` | H2 file URL | JDBC URL |
 | `OPSPILOT_DB_USER` / `OPSPILOT_DB_PASSWORD` | `sa` / empty | Database credentials |
 | `OPSPILOT_DB_DRIVER` | `org.h2.Driver` | JDBC driver class |
-| `SPRING_PROFILES_ACTIVE` | *(none)* | Set to `postgres` for PostgreSQL |
+| `OPSPILOT_DB_POOL_SIZE` | `10` | Hikari maximum pool size per replica |
+| `OPSPILOT_DB_MIN_IDLE` | `2` | Hikari minimum idle connections per replica |
+| `OPSPILOT_DB_CONNECTION_TIMEOUT_MS` | `5000` | Time to wait for a pooled connection |
+| `OPSPILOT_DB_MAX_LIFETIME_MS` | `1800000` | Maximum pooled-connection lifetime (30 minutes) |
+| `SPRING_PROFILES_ACTIVE` | *(none)* | Set to `postgres,json,prod` in production |
 | `OPSPILOT_JWT_SECRET` | local dev key | HMAC signing key — **must** be replaced outside local dev |
 | `OPSPILOT_COOKIE_SECURE` | `false` | Set `true` behind HTTPS |
 | `OPSPILOT_ALLOWED_ORIGINS` | `http://localhost:5173,http://localhost:8080` | Comma-separated CORS and cookie-origin allowlist |
@@ -255,6 +259,8 @@ Environment variables override `application.yml`:
 | `OPSPILOT_MFA_ISSUER` | `OpsPilot` | Label shown by authenticator apps |
 | `OPSPILOT_MFA_CHALLENGE_TTL` | `PT5M` | Lifetime of a pending MFA login challenge |
 | `OPSPILOT_MFA_RECOVERY_CODES` | `10` | Recovery codes issued per enrollment (1–20) |
+| `OPSPILOT_OPENAPI_ENABLED` | `true` locally / `false` in prod | Serve `/v3/api-docs` |
+| `OPSPILOT_SWAGGER_UI_ENABLED` | `true` locally / `false` in prod | Serve the Swagger UI |
 | `OPSPILOT_RATE_LIMIT_STORE` | `memory` | `memory` (single node) or `redis` (shared counters) |
 | `OPSPILOT_REDIS_HOST` / `OPSPILOT_REDIS_PORT` | `localhost` / `6379` | Redis connection for shared rate limiting |
 | `OPSPILOT_REDIS_PASSWORD` | empty | Redis password |
@@ -459,6 +465,12 @@ with Trivy, then verifies login and a dashboard report against the compose stack
 For a Kubernetes rollout, see [platform/k8s/README.md](platform/k8s/README.md). For metrics and
 alerts, see [platform/observability/README.md](platform/observability/README.md); for load
 testing, see [platform/loadtest/README.md](platform/loadtest/README.md).
+
+Before a production cutover, run `scripts/production-preflight.ps1` in the deployment environment.
+The Kubernetes bundle includes a production ConfigMap, hardened pod/network policy, HPA/PDB,
+ServiceMonitor, an External Secrets template, and a daily PostgreSQL backup CronJob with restore
+guidance. These artifacts still need your registry, database, Redis, DNS/TLS, secret manager, alert
+receiver, and staging test environment.
 
 ---
 

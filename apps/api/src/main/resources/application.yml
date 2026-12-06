@@ -15,6 +15,12 @@ spring:
     username: ${OPSPILOT_DB_USER:sa}
     password: ${OPSPILOT_DB_PASSWORD:}
     driver-class-name: ${OPSPILOT_DB_DRIVER:org.h2.Driver}
+    hikari:
+      maximum-pool-size: ${OPSPILOT_DB_POOL_SIZE:10}
+      minimum-idle: ${OPSPILOT_DB_MIN_IDLE:2}
+      connection-timeout: ${OPSPILOT_DB_CONNECTION_TIMEOUT_MS:5000}
+      validation-timeout: 3000
+      max-lifetime: ${OPSPILOT_DB_MAX_LIFETIME_MS:1800000}
   jpa:
     hibernate:
       ddl-auto: none
@@ -61,8 +67,10 @@ management:
 springdoc:
   swagger-ui:
     path: /swagger-ui.html
+    enabled: ${OPSPILOT_SWAGGER_UI_ENABLED:true}
   api-docs:
     path: /v3/api-docs
+    enabled: ${OPSPILOT_OPENAPI_ENABLED:true}
 
 opspilot:
   jwt:

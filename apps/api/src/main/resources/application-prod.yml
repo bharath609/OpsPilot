@@ -5,3 +5,11 @@ opspilot:
     cookie-secure: ${OPSPILOT_COOKIE_SECURE:true}
   seed:
     enabled: ${OPSPILOT_SEED:false}
+
+# The interactive API explorer is a development tool. Keep the machine-readable
+# OpenAPI document available only when an operator explicitly re-enables it.
+springdoc:
+  api-docs:
+    enabled: ${OPSPILOT_OPENAPI_ENABLED:false}
+  swagger-ui:
+    enabled: ${OPSPILOT_SWAGGER_UI_ENABLED:false}

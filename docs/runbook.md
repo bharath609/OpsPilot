@@ -196,19 +196,34 @@ job; keep them according to the audit-retention policy and archive them before p
 
 See `platform/k8s/README.md`. The short version:
 
+```powershell
+.\scripts\production-preflight.ps1
+```
+
 ```bash
 kubectl apply -f platform/k8s/opspilot.yaml
-kubectl apply -f platform/k8s/redis.yaml          # optional in-cluster Redis
+# Apply redis.yaml only if you accept the in-cluster fallback; prefer managed Redis.
+kubectl apply -f platform/k8s/redis.yaml
 kubectl -n opspilot create secret generic opspilot-secrets \
   --from-literal=OPSPILOT_DB_PASSWORD='...' \
   --from-literal=OPSPILOT_JWT_SECRET="$(openssl rand -base64 48)" \
   --from-literal=OPSPILOT_REDIS_PASSWORD="$(openssl rand -base64 32)"
+kubectl apply -f platform/k8s/backup-cronjob.yaml
 kubectl -n opspilot rollout status deploy/opspilot-api --timeout=5m
 ```
+
+The preflight rejects H2, development signing keys, insecure cookies, seed data, localhost origins,
+and an invalid pool size. It prints the platform checks that remain (secret manager, TLS/DNS, backup
+restore, alert routing, staging load test, rollback rehearsal). An External Secrets template and a
+backup CronJob are in `platform/k8s/`.
 
 Flyway runs at startup. The outbox relay and SLA evaluator acquire a database lease, so the
 replicas in this manifest do not run duplicate schedulers. Delivery remains at-least-once, and
 the HPA still needs a staging load test before its thresholds are trusted.
+
+Back up before the first production release, restore one dump into a disposable database, and keep
+the dump copy off-cluster. The included CronJob is a logical safety net; use the provider's
+continuous backup/PITR for production recovery objectives.
 
 ## Load testing
 

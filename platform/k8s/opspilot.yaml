@@ -11,8 +11,13 @@ metadata:
 data:
   SPRING_PROFILES_ACTIVE: "postgres,json,prod"
   OPSPILOT_DB_URL: "jdbc:postgresql://postgres.example.internal:5432/opspilot"
+  OPSPILOT_DB_HOST: "postgres.example.internal"
+  OPSPILOT_DB_PORT: "5432"
+  OPSPILOT_DB_NAME: "opspilot"
   OPSPILOT_DB_USER: "opspilot"
   OPSPILOT_DB_DRIVER: "org.postgresql.Driver"
+  OPSPILOT_DB_POOL_SIZE: "10"
+  OPSPILOT_DB_MIN_IDLE: "2"
   OPSPILOT_REDIS_HOST: "opspilot-redis"
   OPSPILOT_REDIS_PORT: "6379"
   OPSPILOT_RATE_LIMIT_STORE: "redis"
@@ -25,7 +30,8 @@ data:
   OPSPILOT_JWT_ISSUER: "opspilot"
   OPSPILOT_MFA_ISSUER: "OpsPilot"
   OPSPILOT_MFA_RATE_LIMIT: "10"
-  OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4318/v1/traces"
+  OPSPILOT_OPENAPI_ENABLED: "false"
+  OPSPILOT_SWAGGER_UI_ENABLED: "false"
 ---
 apiVersion: apps/v1
 kind: Deployment
