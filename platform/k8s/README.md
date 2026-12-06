@@ -14,6 +14,18 @@ docker build -f platform/docker/Dockerfile -t ghcr.io/your-org/opspilot-api:0.1.
 docker push ghcr.io/your-org/opspilot-api:0.1.0
 ```
 
+Resolve and deploy an immutable digest rather than the mutable tag:
+
+```bash
+docker buildx imagetools inspect ghcr.io/your-org/opspilot-api:0.1.0
+kubectl -n opspilot set image deploy/opspilot-api \
+  api=ghcr.io/your-org/opspilot-api@sha256:<digest>
+```
+
+On Windows, `scripts/pin-image.ps1 -Image ghcr.io/your-org/opspilot-api:0.1.0` does the
+same and waits for the rollout. Put the pinned reference back into the manifest so the next
+`kubectl apply` keeps it.
+
 ## 2. Create the namespace and database secret
 
 ```bash
@@ -58,7 +70,19 @@ replicas do not run duplicate schedulers. Watch
 `opspilot_scheduler_lease_acquired_total{name="outbox-relay"}` and
 `...{name="sla-evaluator"}`; exactly one replica should be acquiring each lease at a time.
 
-## 5. Service monitor (optional)
+## 5. Rollback
+
+```bash
+kubectl -n opspilot rollout history deploy/opspilot-api
+kubectl -n opspilot rollout undo deploy/opspilot-api
+kubectl -n opspilot rollout status deploy/opspilot-api --timeout=5m
+```
+
+`scripts/rollback.ps1` runs the same sequence and prints the resulting pods. Rollback does not
+reverse Flyway migrations; migrations are forward-only. If a release includes a destructive schema
+change, restore from the database backup/PITR point taken before the rollout instead.
+
+## 6. Service monitor (optional)
 
 ```bash
 kubectl apply -f platform/k8s/servicemonitor.yaml
@@ -71,15 +95,20 @@ product action; do not treat the manifests as a turnkey production deployment.
 
 - [x] TLS terminated at the ingress; `OPSPILOT_COOKIE_SECURE=true`
 - [x] `OPSPILOT_SEED=false` in the production ConfigMap
+- [x] `prod` profile refuses a development JWT secret, seed data, localhost origins, and H2
 - [x] Pod security restricted: non-root, read-only root filesystem, dropped capabilities,
       `RuntimeDefault` seccomp
 - [x] Image built and scanned in CI (Trivy, HIGH/CRITICAL)
 - [x] Scheduler lease prevents duplicate outbox relay and SLA evaluator across replicas
+- [x] Optional TOTP MFA for local accounts, with hashed single-use recovery codes
+- [x] Scheduled retention for refresh tokens, idempotency rows, MFA challenges, and published
+      outbox rows
+- [x] SLO recording rules and burn-rate alerts in `platform/observability/slo.yml`
 - [ ] Real secrets from a secret manager, not `secret.example.yaml`
-- [ ] Pin the deployed image by digest instead of a mutable tag
+- [ ] Image digest pinned in the committed manifest (the command/script is provided)
 - [ ] PostgreSQL backups and point-in-time recovery tested
 - [ ] Redis persistence/HA (or accept the local fallback) decided
 - [ ] Prometheus scraping every replica and alerts routed to a real Alertmanager receiver
 - [ ] `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at your collector, or removed
 - [ ] Load test executed against a staging copy (`platform/loadtest`)
-- [ ] Rollback rehearsed (`kubectl rollout undo deploy/opspilot-api`)
+- [ ] Rollback rehearsed in staging with `scripts/rollback.ps1`

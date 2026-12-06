@@ -40,12 +40,55 @@ Content-Type: application/json
     "displayName": "Avery Agent",
     "roles": ["AGENT"],
     "permissions": ["ticket:read", "ticket:assign", "…"]
-  }
+  },
+  "mfaRequired": false
 }
 ```
 
 The response also sets `opspilot_rt`, an `HttpOnly`, `SameSite=Strict` refresh cookie scoped to
 `/api/v1/auth`.
+
+### MFA
+
+MFA is optional per user and disabled by default. When it is enabled, the password step does not
+issue tokens:
+
+```json
+{
+  "expiresIn": 0,
+  "mfaRequired": true,
+  "mfaToken": "Pq8m…"
+}
+```
+
+Complete the login within the challenge TTL (5 minutes by default):
+
+```http
+POST /auth/mfa/verify
+Content-Type: application/json
+
+{
+  "mfaToken": "Pq8m…",
+  "code": "123456"
+}
+```
+
+A six-digit authenticator code or a one-time recovery code is accepted. The response is the same
+shape as a normal login and sets the refresh cookie and CSRF token. A challenge allows five failed
+attempts before it is invalidated.
+
+Enrollment is only available to an authenticated session:
+
+```http
+GET  /auth/mfa/status      # { enabled, pending, enrolledAt }
+POST /auth/mfa/enroll      # { secret, otpauthUri }; MFA stays inactive until activated
+POST /auth/mfa/activate    # { code } -> { recoveryCodes: ["ABCDE-23456", …] }
+POST /auth/mfa/disable     # { password, code } -> 204; revokes all refresh tokens
+```
+
+Add the secret or the `otpauth://` URI to any TOTP authenticator app. Recovery codes are shown only
+once and stored as SHA-256 hashes. Use a longer `code` such as `ABCDE-23456` to spend a recovery
+code.
 
 ### Refresh and logout
 
@@ -60,8 +103,9 @@ Refresh and logout require both the `opspilot_csrf` cookie and a matching `X-CSR
 login and `/auth/csrf` set the cookie. Refresh rotates the CSRF token, so clients must read the new
 cookie after a successful refresh. The endpoints also reject an unexpected `Origin` header.
 Reusing an already-rotated refresh token revokes the user's remaining active tokens, so the client
-must log in again. Five failed logins lock the account temporarily by default, and login/refresh
-calls are rate limited per client source (shared through Redis when configured).
+must log in again. Five failed logins lock the account temporarily by default, and login, refresh,
+and MFA verification calls are rate limited per client source (shared through Redis when
+configured).
 
 ## Errors — RFC 9457
 

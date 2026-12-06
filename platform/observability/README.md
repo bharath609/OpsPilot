@@ -44,6 +44,27 @@ receiver in `alertmanager.yml` drops notifications; add a Slack, PagerDuty, webh
 receiver before relying on it. In Kubernetes, point Prometheus at your cluster Alertmanager or
 use the Prometheus Operator's `Alertmanager` resource instead.
 
+## SLO rules
+
+`slo.yml` adds recording rules and provisional burn-rate alerts:
+
+| Recorded signal | Definition |
+| --- | --- |
+| `opspilot:http_error_ratio5m` | 5xx share of server requests over 5m |
+| `opspilot:http_p95_latency5m` | p95 server latency over 5m |
+| `opspilot:outbox_pending_max` | highest pending outbox count across replicas |
+| `opspilot:sla_breached_clocks` | SLA clocks currently in `breached` |
+
+The alerts assume a 99.9% monthly availability objective and a 1.5s p95 latency objective. Both are
+starting points: agree the real targets with the service owner, then adjust the thresholds and
+re-run a staging load test. The rules are loaded from `/etc/prometheus/slo.yml` by
+`docker-compose.yml`; update the ConfigMap or Prometheus Operator rule selector for other
+deployments.
+
+Counters are monotonic only until a process restarts; `rate()` over a short window can look
+spurious right after a deploy. A single replica restart is expected to reset `http_server_requests`
+counters.
+
 ## Production notes
 
 - Scrape the API over the cluster network, not the public ingress.

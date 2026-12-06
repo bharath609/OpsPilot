@@ -29,7 +29,7 @@ class LoginRateLimitFilterTest {
     @Test
     void rejectsRequestsOverTheLoginLimit() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 10, 30);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 10, 30, 10);
 
         MockHttpServletResponse last = null;
         for (int attempt = 1; attempt <= 11; attempt++) {
@@ -49,7 +49,7 @@ class LoginRateLimitFilterTest {
     @Test
     void doesNotLimitNormalApiTraffic() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 1, 1);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 1, 1, 1);
 
         MockHttpServletResponse response = invoke(filter, "/api/v1/tickets");
 

@@ -1,0 +1,7 @@
+# Strict production defaults. The ProductionConfigGuard additionally refuses
+# to start when a development secret, seed data, or a localhost origin is used.
+opspilot:
+  auth:
+    cookie-secure: ${OPSPILOT_COOKIE_SECURE:true}
+  seed:
+    enabled: ${OPSPILOT_SEED:false}

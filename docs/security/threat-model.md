@@ -33,7 +33,8 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 | Cross-tenant data access | Information disclosure | Tenant from JWT only; tenant-qualified queries; 404 on cross-tenant ids; integration tests | A missed predicate in new code; add RLS/filters |
 | Stolen bearer token | Spoofing | 15-minute TTL; `HttpOnly` refresh cookie; TLS recommended | Token valid until expiry; no denylist |
 | Refresh-token replay | Spoofing | Random 256-bit tokens, hashed at rest, rotated and revoked on use; reuse revokes the user's remaining token family | Replay detection is only as good as the stored hash lookup; alarms are log-based |
-| Credential stuffing | Spoofing | Argon2id, generic error messages, persistent account lockout, per-source login/refresh rate limits shared through Redis when configured | Redis outage falls back to per-instance counters; add edge bot protection |
+| Credential stuffing | Spoofing | Argon2id, generic error messages, persistent account lockout, per-source login/refresh/MFA rate limits shared through Redis when configured, optional TOTP second factor | Redis outage falls back to per-instance counters; MFA is opt-in per user; add edge bot protection |
+| Authenticator loss | Availability | Ten single-use, SHA-256-hashed recovery codes per enrollment; disabling MFA needs the password and a valid factor | A user who loses both the authenticator and recovery codes needs an administrator reset |
 | Privilege escalation | Elevation of privilege | Server-side permission checks; roles fixed by seed/admin; ADMIN implicit `*` | Admin compromise is total for the tenant |
 | XSS stealing tokens | Information disclosure | Access token in `sessionStorage`; refresh cookie unreadable by JS; React escapes rendered text | Any XSS can act as the user while the tab is open |
 | CSRF on refresh/logout | Tampering | `SameSite=Strict`, narrow cookie path, CORS allowlist, explicit Origin guard, and a double-submit CSRF token | A compromised same-origin script can read the CSRF cookie |
@@ -54,6 +55,9 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 - Double-submit CSRF token required for refresh/logout; the token rotates with the refresh cookie.
 - Persistent failed-login counters with temporary lockout and per-source auth rate limits, optionally
   shared through Redis with a local fallback.
+- Optional per-user TOTP (RFC 6238, SHA-1, six digits, 30-second step, ±1 step skew) with a
+  short-lived single-use challenge bound to the account. Secrets are stored on the user row;
+  recovery codes are SHA-256 hashes and are spent on use.
 - Refresh-token family revocation on replay.
 - CSP, HSTS, `X-Frame-Options: DENY`, referrer policy, and permissions policy headers.
 - Problem details without stack traces; Actuator exposes health probes, info, and Prometheus.
@@ -64,10 +68,13 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 
 ## Out of scope / not implemented
 
-- OIDC/SSO, MFA, step-up authentication.
+- OIDC/SSO and step-up authentication. MFA is per-user TOTP only; there is no organisation-wide
+  enforcement or administrator reset flow in the UI.
 - Bot protection, WAF, and general API quotas.
-- Secrets management/vault; the JWT secret is an environment variable with a dev default.
-- Encryption at rest and field-level encryption.
+- Secrets management/vault; the JWT secret is an environment variable with a dev default. The
+  `prod` profile refuses to start with that default.
+- Encryption at rest and field-level encryption. The TOTP secret is not encrypted at rest; protect
+  the database accordingly.
 - Malware scanning for attachments (attachments are not implemented).
 - Reverse-proxy policy tuning and formal penetration testing.
 - Load, failover, and dynamic security testing. CI builds and scans the container; the k6 script
@@ -75,7 +82,8 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 
 ## Pre-production checklist
 
-1. Replace `OPSPILOT_JWT_SECRET` with a high-entropy secret from a secret manager.
+1. Replace `OPSPILOT_JWT_SECRET` with a high-entropy secret from a secret manager. The `prod`
+   profile refuses to start with the development default or a secret under 32 bytes.
 2. Terminate TLS and set `OPSPILOT_COOKIE_SECURE=true`.
 3. Put the API behind a gateway with bot protection, request size limits, and WAF rules; keep the
    built-in Redis-backed auth limiter as a second layer.

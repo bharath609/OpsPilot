@@ -53,6 +53,15 @@ public class AppUser {
     @Column(name = "locked_until")
     private Instant lockedUntil;
 
+    @Column(name = "mfa_secret", length = 120)
+    private String mfaSecret;
+
+    @Column(name = "mfa_enabled", nullable = false)
+    private boolean mfaEnabled;
+
+    @Column(name = "mfa_enrolled_at")
+    private Instant mfaEnrolledAt;
+
     @ManyToMany(fetch = FetchType.EAGER)
     @JoinTable(name = "user_role",
             joinColumns = @JoinColumn(name = "user_id"),
@@ -117,6 +126,47 @@ public class AppUser {
 
     public Instant getLockedUntil() {
         return lockedUntil;
+    }
+
+    public String getMfaSecret() {
+        return mfaSecret;
+    }
+
+    public boolean isMfaEnabled() {
+        return mfaEnabled;
+    }
+
+    public boolean isMfaPending() {
+        return mfaSecret != null && !mfaEnabled;
+    }
+
+    public Instant getMfaEnrolledAt() {
+        return mfaEnrolledAt;
+    }
+
+    /** Stores a new, not-yet-verified TOTP secret. */
+    public void beginMfaEnrollment(String secret, Instant now) {
+        this.mfaSecret = secret;
+        this.mfaEnabled = false;
+        this.mfaEnrolledAt = null;
+        this.updatedAt = now;
+    }
+
+    /** Activates the pending secret after the first valid authenticator code. */
+    public void enableMfa(Instant now) {
+        if (mfaSecret == null || mfaSecret.isBlank()) {
+            throw new IllegalStateException("No MFA secret has been enrolled");
+        }
+        this.mfaEnabled = true;
+        this.mfaEnrolledAt = now;
+        this.updatedAt = now;
+    }
+
+    public void disableMfa(Instant now) {
+        this.mfaSecret = null;
+        this.mfaEnabled = false;
+        this.mfaEnrolledAt = null;
+        this.updatedAt = now;
     }
 
     public boolean isLocked(Instant now) {

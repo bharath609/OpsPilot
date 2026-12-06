@@ -2,6 +2,7 @@ package com.opspilot.app;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.opspilot.identity.mfa.TotpService;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -12,6 +13,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +39,9 @@ abstract class AbstractApiIntegrationTest {
 
     @Autowired
     private ObjectMapper json;
+
+    @Autowired
+    private TotpService totp;
 
     @Test
     void loginReturnsAccessTokenAndProfile() {
@@ -297,6 +302,54 @@ abstract class AbstractApiIntegrationTest {
 
         assertEquals(HttpStatus.FORBIDDEN, response.getStatusCode(),
                 "CORS/origin guard must reject a cross-site refresh");
+    }
+
+    @Test
+    void mfaEnrollmentRequiresASecondFactor() {
+        JsonNode initial = login("acme", "agent2@acme.test");
+        String token = initial.get("accessToken").asText();
+
+        ResponseEntity<JsonNode> enrolled = post("/api/v1/auth/mfa/enroll", token, null, Map.of());
+        assertEquals(HttpStatus.OK, enrolled.getStatusCode());
+        String secret = enrolled.getBody().get("secret").asText();
+        assertFalse(secret.isBlank());
+        assertTrue(enrolled.getBody().get("otpauthUri").asText().startsWith("otpauth://totp/"));
+
+        ResponseEntity<JsonNode> activated = post("/api/v1/auth/mfa/activate", token, null,
+                Map.of("code", totp.generateCode(secret, Instant.now())));
+        assertEquals(HttpStatus.OK, activated.getStatusCode());
+        assertEquals(10, activated.getBody().get("recoveryCodes").size());
+
+        ResponseEntity<JsonNode> challenged = post("/api/v1/auth/login", null, null,
+                Map.of("tenantSlug", "acme", "email", "agent2@acme.test", "password", PASSWORD));
+        assertEquals(HttpStatus.OK, challenged.getStatusCode());
+        assertTrue(challenged.getBody().get("mfaRequired").asBoolean());
+        assertNotNull(challenged.getBody().get("mfaToken"));
+        JsonNode mfaAccessToken = challenged.getBody().get("accessToken");
+        assertTrue(mfaAccessToken == null || mfaAccessToken.isNull(),
+                "tokens must not be issued before the second factor");
+
+        String mfaToken = challenged.getBody().get("mfaToken").asText();
+        ResponseEntity<JsonNode> wrong = post("/api/v1/auth/mfa/verify", null, null,
+                Map.of("mfaToken", mfaToken, "code", "000000"));
+        assertEquals(HttpStatus.UNAUTHORIZED, wrong.getStatusCode());
+
+        ResponseEntity<JsonNode> verified = post("/api/v1/auth/mfa/verify", null, null,
+                Map.of("mfaToken", mfaToken,
+                        "code", totp.generateCode(secret, Instant.now())));
+        assertEquals(HttpStatus.OK, verified.getStatusCode());
+        assertFalse(verified.getBody().get("accessToken").asText().isBlank());
+        String accessToken = verified.getBody().get("accessToken").asText();
+        assertEquals(HttpStatus.OK, get("/api/v1/auth/me", accessToken).getStatusCode());
+
+        ResponseEntity<JsonNode> disabled = post("/api/v1/auth/mfa/disable", accessToken, null,
+                Map.of("password", PASSWORD, "code", totp.generateCode(secret, Instant.now())));
+        assertEquals(HttpStatus.NO_CONTENT, disabled.getStatusCode());
+
+        JsonNode afterDisable = login("acme", "agent2@acme.test");
+        JsonNode mfaRequiredAfterDisable = afterDisable.get("mfaRequired");
+        assertTrue(mfaRequiredAfterDisable == null || !mfaRequiredAfterDisable.asBoolean());
+        assertFalse(afterDisable.get("accessToken").asText().isBlank());
     }
 
     private String cookie(ResponseEntity<?> response, String name) {

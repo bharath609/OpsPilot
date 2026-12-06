@@ -1,0 +1,63 @@
+# SLO recording rules and burn-rate alerts. Thresholds are starting points:
+# replace them with targets agreed for the deployment and tune after a staging
+# load test. The availability target assumed here is 99.9% (43m 12s/month).
+groups:
+  - name: opspilot-slo-recording
+    interval: 30s
+    rules:
+      - record: opspilot:http_error_ratio5m
+        expr: |
+          sum(rate(http_server_requests_seconds_count{job="opspilot",status=~"5.."}[5m]))
+          /
+          clamp_min(sum(rate(http_server_requests_seconds_count{job="opspilot"}[5m])), 0.001)
+
+      - record: opspilot:http_p95_latency5m
+        expr: |
+          histogram_quantile(
+            0.95,
+            sum by (le) (rate(http_server_requests_seconds_bucket{job="opspilot"}[5m]))
+          )
+
+      - record: opspilot:outbox_pending_max
+        expr: max(opspilot_outbox_pending{job="opspilot"})
+
+      - record: opspilot:sla_breached_clocks
+        expr: sum(opspilot_sla_clocks{job="opspilot",state="breached"})
+
+  - name: opspilot-slo-alerts
+    rules:
+      - alert: OpsPilotAvailabilitySloBurn
+        expr: opspilot:http_error_ratio5m > 0.02
+        for: 30m
+        labels:
+          severity: critical
+          slo: availability
+        annotations:
+          summary: OpsPilot is burning the availability error budget
+          description: >-
+            The 5xx ratio has been above 2% for 30 minutes. At this rate the
+            99.9% monthly availability target will be exhausted early.
+
+      - alert: OpsPilotLatencySloBurn
+        expr: opspilot:http_p95_latency5m > 1.5
+        for: 30m
+        labels:
+          severity: warning
+          slo: latency
+        annotations:
+          summary: OpsPilot p95 latency is above the provisional target
+          description: >-
+            p95 server latency has exceeded 1.5s for 30 minutes. Confirm whether
+            the load is expected and scale or optimise before the budget burns.
+
+      - alert: OpsPilotOutboxSloRisk
+        expr: opspilot:outbox_pending_max > 50
+        for: 15m
+        labels:
+          severity: warning
+          slo: event-delivery
+        annotations:
+          summary: Outbox backlog threatens the event-delivery objective
+          description: >-
+            More than 50 committed events have been pending for 15 minutes.
+            Check the relay lease, broker connectivity, and database latency.

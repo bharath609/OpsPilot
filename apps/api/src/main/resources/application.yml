@@ -67,8 +67,8 @@ springdoc:
 opspilot:
   jwt:
     secret: ${OPSPILOT_JWT_SECRET:opspilot-local-development-signing-key-change-me-please}
-    access-ttl: PT15M
-    issuer: opspilot
+    access-ttl: ${OPSPILOT_ACCESS_TTL:PT15M}
+    issuer: ${OPSPILOT_JWT_ISSUER:opspilot}
   auth:
     cookie-secure: ${OPSPILOT_COOKIE_SECURE:false}
     max-failed-attempts: ${OPSPILOT_AUTH_MAX_FAILED:5}
@@ -78,6 +78,11 @@ opspilot:
       redis-prefix: opspilot:auth:rate
       login-per-minute: ${OPSPILOT_LOGIN_RATE_LIMIT:10}
       refresh-per-minute: ${OPSPILOT_REFRESH_RATE_LIMIT:30}
+      mfa-per-minute: ${OPSPILOT_MFA_RATE_LIMIT:10}
+  mfa:
+    issuer: ${OPSPILOT_MFA_ISSUER:OpsPilot}
+    challenge-ttl: ${OPSPILOT_MFA_CHALLENGE_TTL:PT5M}
+    recovery-code-count: ${OPSPILOT_MFA_RECOVERY_CODES:10}
   web:
     allowed-origins: ${OPSPILOT_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
     trust-forwarded-headers: ${OPSPILOT_TRUST_FORWARDED_HEADERS:false}
@@ -93,6 +98,13 @@ opspilot:
     evaluate-ms: 60000
     initial-delay-ms: 20000
     lease-ttl: PT5M
+  retention:
+    interval-ms: 3600000
+    initial-delay-ms: 60000
+    refresh-token: P30D
+    idempotency: PT24H
+    mfa-challenge: P1D
+    outbox: P30D
 
 logging:
   level:

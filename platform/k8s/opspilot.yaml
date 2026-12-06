@@ -9,7 +9,7 @@ metadata:
   name: opspilot-config
   namespace: opspilot
 data:
-  SPRING_PROFILES_ACTIVE: "postgres,json"
+  SPRING_PROFILES_ACTIVE: "postgres,json,prod"
   OPSPILOT_DB_URL: "jdbc:postgresql://postgres.example.internal:5432/opspilot"
   OPSPILOT_DB_USER: "opspilot"
   OPSPILOT_DB_DRIVER: "org.postgresql.Driver"
@@ -23,6 +23,8 @@ data:
   OPSPILOT_SEED: "false"
   OPSPILOT_KAFKA_ENABLED: "false"
   OPSPILOT_JWT_ISSUER: "opspilot"
+  OPSPILOT_MFA_ISSUER: "OpsPilot"
+  OPSPILOT_MFA_RATE_LIMIT: "10"
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-collector.observability.svc.cluster.local:4318/v1/traces"
 ---
 apiVersion: apps/v1

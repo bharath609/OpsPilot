@@ -48,3 +48,10 @@ a future requirement, but the first release uses local credentials.
 - MFA/TOTP and recovery codes.
 - Alerting on refresh-token reuse and repeated lockouts.
 - Optional token denylist for high-risk actions.
+
+## Status update (2026-12)
+
+MFA/TOTP with SHA-256-hashed recovery codes is implemented as an optional per-user second factor.
+The password step for an MFA-enabled account now returns a five-minute single-use challenge instead
+of tokens; the access/refresh cookie design above is unchanged once the challenge is verified.
+OIDC, device binding, step-up authentication, and an access-token denylist remain future work.

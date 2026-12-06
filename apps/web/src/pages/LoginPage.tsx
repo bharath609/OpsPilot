@@ -13,7 +13,7 @@ const demoAccounts = [
 ];
 
 export function LoginPage() {
-  const { user, login } = useAuth();
+  const { user, login, completeMfa } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [tenant, setTenant] = useState('acme');
@@ -21,6 +21,9 @@ export function LoginPage() {
   const [password, setPassword] = useState('Passw0rd!');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [code, setCode] = useState('');
+  const [verifying, setVerifying] = useState(false);
 
   if (user) {
     const from = (location.state as { from?: string } | null)?.from ?? '/';
@@ -32,13 +35,36 @@ export function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await login(tenant.trim(), email.trim(), password);
+      const outcome = await login(tenant.trim(), email.trim(), password);
+      if ('mfaRequired' in outcome) {
+        setMfaToken(outcome.mfaToken);
+        setCode('');
+        return;
+      }
       const from = (location.state as { from?: string } | null)?.from ?? '/';
       navigate(from, { replace: true });
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to sign in');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function submitMfa(event: React.FormEvent) {
+    event.preventDefault();
+    if (!mfaToken) {
+      return;
+    }
+    setError(null);
+    setVerifying(true);
+    try {
+      await completeMfa(mfaToken, code.trim());
+      const from = (location.state as { from?: string } | null)?.from ?? '/';
+      navigate(from, { replace: true });
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to verify the code');
+    } finally {
+      setVerifying(false);
     }
   }
 
@@ -74,26 +100,46 @@ export function LoginPage() {
           <h2>Welcome back</h2>
           <p className="muted">Use a demo account to explore the workspace.</p>
           {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
-          <form onSubmit={submit} className="form-stack">
-            <label className="field">
-              <span className="field-label">Tenant</span>
-              <input value={tenant} onChange={(event) => setTenant(event.target.value)}
-                autoComplete="organization" placeholder="acme" required />
-            </label>
-            <label className="field">
-              <span className="field-label">Email</span>
-              <input type="email" value={email} onChange={(event) => setEmail(event.target.value)}
-                autoComplete="username" required />
-            </label>
-            <label className="field">
-              <span className="field-label">Password</span>
-              <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
-                autoComplete="current-password" required />
-            </label>
-            <button type="submit" className="primary-button full" disabled={submitting}>
-              {submitting ? 'Signing in…' : 'Sign in'}
-            </button>
-          </form>
+          {mfaToken ? (
+            <form onSubmit={submitMfa} className="form-stack">
+              <p className="muted">
+                Enter the six-digit code from your authenticator app, or a recovery code.
+              </p>
+              <label className="field">
+                <span className="field-label">Verification code</span>
+                <input value={code} onChange={(event) => setCode(event.target.value)}
+                  inputMode="numeric" autoComplete="one-time-code" autoFocus required />
+              </label>
+              <button type="submit" className="primary-button full" disabled={verifying}>
+                {verifying ? 'Verifying…' : 'Verify and sign in'}
+              </button>
+              <button type="button" className="ghost-button full"
+                onClick={() => { setMfaToken(null); setCode(''); setError(null); }}>
+                Back
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={submit} className="form-stack">
+              <label className="field">
+                <span className="field-label">Tenant</span>
+                <input value={tenant} onChange={(event) => setTenant(event.target.value)}
+                  autoComplete="organization" placeholder="acme" required />
+              </label>
+              <label className="field">
+                <span className="field-label">Email</span>
+                <input type="email" value={email} onChange={(event) => setEmail(event.target.value)}
+                  autoComplete="username" required />
+              </label>
+              <label className="field">
+                <span className="field-label">Password</span>
+                <input type="password" value={password} onChange={(event) => setPassword(event.target.value)}
+                  autoComplete="current-password" required />
+              </label>
+              <button type="submit" className="primary-button full" disabled={submitting}>
+                {submitting ? 'Signing in…' : 'Sign in'}
+              </button>
+            </form>
+          )}
 
           <div className="demo-accounts">
             <p className="eyebrow">Demo accounts · password Passw0rd!</p>
@@ -104,6 +150,9 @@ export function LoginPage() {
                     setTenant(account.tenant ?? 'acme');
                     setEmail(account.email);
                     setPassword('Passw0rd!');
+                    setMfaToken(null);
+                    setCode('');
+                    setError(null);
                   }}>
                   <strong>{account.label}</strong>
                   <span>{account.email}</span>

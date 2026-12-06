@@ -1,12 +1,16 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
-import { apiGet, getAccessToken, hasSessionHint, loginRequest, logoutRequest, refreshSession } from './api';
+import {
+  apiGet, getAccessToken, hasSessionHint, loginRequest, logoutRequest, refreshSession, verifyMfa,
+} from './api';
+import type { LoginOutcome } from './api';
 import type { User } from './types';
 
 interface AuthState {
   user: User | null;
   loading: boolean;
-  login: (tenantSlug: string, email: string, password: string) => Promise<void>;
+  login: (tenantSlug: string, email: string, password: string) => Promise<LoginOutcome>;
+  completeMfa: (mfaToken: string, code: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -50,8 +54,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = useCallback(async (tenantSlug: string, email: string, password: string) => {
-    const loggedIn = await loginRequest(tenantSlug, email, password);
-    setUser(loggedIn);
+    const outcome = await loginRequest(tenantSlug, email, password);
+    if ('user' in outcome) {
+      setUser(outcome.user);
+    }
+    return outcome;
+  }, []);
+
+  const completeMfa = useCallback(async (mfaToken: string, code: string) => {
+    const authenticated = await verifyMfa(mfaToken, code);
+    setUser(authenticated);
   }, []);
 
   const logout = useCallback(async () => {
@@ -59,7 +71,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setUser(null);
   }, []);
 
-  const value = useMemo(() => ({ user, loading, login, logout }), [user, loading, login, logout]);
+  const value = useMemo(
+    () => ({ user, loading, login, completeMfa, logout }),
+    [user, loading, login, completeMfa, logout],
+  );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 

@@ -9,11 +9,12 @@ notifications, and a hash-chained audit trail.
 > **Status:** portfolio-grade reference implementation with a **production-oriented baseline**:
 > the same HTTP suite runs against PostgreSQL via Testcontainers, the API exports Prometheus
 > metrics and health probes, credentials have account lockout plus shared (Redis) or local rate
-> limiting, refresh/logout require a double-submit CSRF token, refresh-token reuse revokes the
-> family, Playwright smoke tests run in CI, and the runtime image is scanned with Trivy.
-> Deployment manifests, a Prometheus/Grafana stack, and k6 load-test scripts are included. It is
-> **not production-certified**: OIDC/SSO, MFA, attachments, a Kafka consumer, and load-tested
-> capacity planning remain out of scope. See [Known limitations](#known-limitations).
+> limiting, optional TOTP MFA is available per user, refresh/logout require a double-submit CSRF
+> token, refresh-token reuse revokes the family, Playwright smoke tests run in CI, and the runtime
+> image is scanned with Trivy. Deployment manifests, a Prometheus/Grafana stack with SLO rules,
+> retention cleanup, and k6 load-test scripts are included. It is **not production-certified**:
+> OIDC/SSO, attachments, a Kafka consumer, and load-tested capacity planning remain out of scope.
+> See [Known limitations](#known-limitations).
 
 ---
 
@@ -47,6 +48,8 @@ All of the following are implemented and exercised end to end (HTTP + UI):
 - Persistent account lockout after repeated failures, rate limits shared through Redis (or local
   counters for a single node), double-submit CSRF protection on refresh/logout, and refresh-token
   reuse detection that revokes the user's active token family.
+- Optional per-user TOTP two-factor authentication with a short-lived single-use challenge, a
+  `/security` enrollment page, and hashed one-time recovery codes.
 - Role-based access control (`EMPLOYEE`, `AGENT`, `LEAD`, `APPROVER`, `ADMIN`) with
   fine-grained permissions and `403` on missing permission.
 - User and team administration, team membership, and tenant profile view.
@@ -243,14 +246,24 @@ Environment variables override `application.yml`:
 | `OPSPILOT_SEED` | `true` | Run the idempotent demo seeder |
 | `OPSPILOT_KAFKA_ENABLED` | `false` | Publish outbox events to Kafka when enabled |
 | `OPSPILOT_ACCESS_TTL` | `PT15M` | Access-token lifetime |
+| `OPSPILOT_JWT_ISSUER` | `opspilot` | JWT issuer claim included in every access token |
 | `OPSPILOT_AUTH_MAX_FAILED` | `5` | Failed logins before the account is temporarily locked |
 | `OPSPILOT_AUTH_LOCK_DURATION` | `PT15M` | Temporary lock duration |
 | `OPSPILOT_LOGIN_RATE_LIMIT` | `10` | Login requests per minute per client source |
 | `OPSPILOT_REFRESH_RATE_LIMIT` | `30` | Refresh requests per minute per client source |
+| `OPSPILOT_MFA_RATE_LIMIT` | `10` | MFA verification requests per minute per client source |
+| `OPSPILOT_MFA_ISSUER` | `OpsPilot` | Label shown by authenticator apps |
+| `OPSPILOT_MFA_CHALLENGE_TTL` | `PT5M` | Lifetime of a pending MFA login challenge |
+| `OPSPILOT_MFA_RECOVERY_CODES` | `10` | Recovery codes issued per enrollment (1–20) |
 | `OPSPILOT_RATE_LIMIT_STORE` | `memory` | `memory` (single node) or `redis` (shared counters) |
 | `OPSPILOT_REDIS_HOST` / `OPSPILOT_REDIS_PORT` | `localhost` / `6379` | Redis connection for shared rate limiting |
 | `OPSPILOT_REDIS_PASSWORD` | empty | Redis password |
 | `OPSPILOT_REDIS_HEALTH` | `false` | Include Redis in the actuator health aggregate |
+
+The `prod` profile (`SPRING_PROFILES_ACTIVE=postgres,json,prod`) switches to secure cookies, disables
+the demo seed, and refuses to start if the JWT secret is a development default, the cookie is not
+secure, the allowed origins include localhost, or the datasource is H2. See
+`application-prod.yml` and `ProductionConfigGuard`.
 
 SLA evaluation and outbox relay intervals are configurable under `opspilot.sla` and
 `opspilot.outbox` in `application.yml`.
@@ -307,18 +320,21 @@ A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
 mvn -B test
 ```
 
-The suite currently contains **44 tests**, all passing: H2 13, PostgreSQL 14, auth rate-limit 2,
-Redis limiter 1, scheduler lease 2, business-calendar 9, ticketing rules 3. The PostgreSQL and
-Redis suites require a running Docker-compatible engine; Testcontainers automatically skips them
-when Docker is unavailable.
+The suite currently contains **51 tests**, all passing: H2 14, PostgreSQL 15, auth rate-limit 2,
+Redis limiter 1, scheduler lease 2, business-calendar 9, ticketing rules 3, TOTP 3, production
+config guard 2. The PostgreSQL and Redis suites require a running Docker-compatible engine;
+Testcontainers automatically skips them when Docker is unavailable.
 
 - `BusinessCalendarCalculatorTest` — working-hour arithmetic, weekends, and time-zone edges.
 - `TicketingRulesTest` — impact × urgency priority derivation and lifecycle transition rules.
+- `TotpServiceTest` — RFC 6238 SHA-1 vector, one-step skew, and malformed-code rejection.
+- `ProductionConfigGuardTest` — rejects development secrets, insecure cookies, seed data, localhost
+  origins, and H2; accepts a safe PostgreSQL/HTTPS configuration.
 - `H2ApiIntegrationTest` — full HTTP scenarios on a random port with an isolated in-memory H2
   database: login/me, invalid-credential problem details, lockout, refresh rotation/reuse,
-  P1 creation with SLA clock, assign → transition → resolve with `ETag`/`If-Match` and a
-  stale-tag `409`, cross-tenant `404`s, employee ticket scoping, catalogue authorization,
-  security headers, and Prometheus metrics.
+  MFA enroll → challenge → verify → disable, P1 creation with SLA clock, assign → transition →
+  resolve with `ETag`/`If-Match` and a stale-tag `409`, cross-tenant `404`s, employee ticket
+  scoping, catalogue authorization, security headers, and Prometheus metrics.
 - `PostgresApiIntegrationTest` — the same HTTP suite plus Flyway and seed verification against a
   real PostgreSQL 16 container.
 - `LoginRateLimitFilterTest` — fixed-window limits, RFC 9457 `429` responses, and non-auth
@@ -361,7 +377,7 @@ docs/
   security/threat-model.md
   runbook.md
 platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
-platform/observability/        Prometheus, Alertmanager, alert rules, Grafana dashboard
+platform/observability/        Prometheus, Alertmanager, alert + SLO rules, Grafana dashboard
 platform/k8s/                  Deployment, Redis, ingress, autoscaling, network policy
 platform/loadtest/             k6 authenticated read-path load test
 .github/workflows/ci.yml       Test, browser smoke, container scan, compose verification
@@ -379,9 +395,15 @@ Implemented:
   revoked token revokes the user's remaining active tokens. Refresh and logout also require a
   double-submit CSRF token (`opspilot_csrf` cookie plus `X-CSRF-Token` header).
 - Failed logins are persisted; five failures lock the account for 15 minutes by default.
-  Login/refresh endpoints are rate limited per client source (shared through Redis when
-  configured), and cross-site cookie requests are rejected by CORS, an origin guard, and CSRF.
+  Login, refresh, and MFA verification are rate limited per client source (shared through Redis
+  when configured), and cross-site cookie requests are rejected by CORS, an origin guard, and CSRF.
+- Optional TOTP MFA uses a five-minute single-use challenge capped at five attempts. Pending
+  secrets only become active after a valid code, and recovery codes are SHA-256 hashes spent on
+  first use. Disabling MFA requires the password and a valid factor, and revokes active sessions.
 - JWT access tokens are short lived (15 minutes by default) and carry tenant and role claims.
+- A `prod` profile fails fast on development secrets, insecure cookies, H2, localhost origins, or
+  an enabled demo seed. Refresh tokens, idempotency rows, MFA challenges, and published outbox
+  events are removed by a scheduled, lease-guarded retention job.
 - Tenant scoping is enforced in repositories and service boundaries; context is cleared in a
   `finally` block to avoid thread-pool leakage.
 - Permission checks at the controller/service boundary; front-end visibility is cosmetic only.
@@ -398,15 +420,18 @@ and residual risks.
 
 These are deliberate scope boundaries, not hidden failures:
 
-- **No OIDC/SSO or MFA.** Local credentials only. Enterprise SSO is a documented target.
+- **No OIDC/SSO.** Local credentials only, with optional per-user TOTP MFA. Enterprise SSO and
+  organisation-wide MFA enforcement are documented targets; there is no admin reset flow for a
+  user who loses both the authenticator and recovery codes.
 - **No attachments or email ingestion.** Ticket comments are text only.
 - **Outbox relay is in-process.** Events are persisted transactionally and drained by a
   scheduled relay; a real Kafka consumer and dead-letter handling are not included. Delivery is
   at-least-once, so consumers must be idempotent.
-- **Observability stack is included but not SLO-tuned.** Prometheus, Alertmanager, alert rules,
-  and a Grafana dashboard are in `platform/observability`; receiver routing, retention, log
-  aggregation, and SLO targets are deployment decisions. Rate limiting is shared through Redis
-  when `OPSPILOT_RATE_LIMIT_STORE=redis`; the in-memory fallback is per instance.
+- **Observability stack is included but not SLO-tuned.** Prometheus, Alertmanager, alert and SLO
+  burn-rate rules, and a Grafana dashboard are in `platform/observability`; the 99.9%/p95 targets
+  are provisional. Receiver routing, retention, log aggregation, and final SLO targets are
+  deployment decisions. Rate limiting is shared through Redis when
+  `OPSPILOT_RATE_LIMIT_STORE=redis`; the in-memory fallback is per instance.
 - **Schedulers coordinate through a database lease.** The outbox relay and SLA evaluator acquire
   a TTL lease (`scheduler_lease`) so replicas do not run them concurrently. The lease expires if
   a replica crashes, and delivery remains at-least-once across failover.

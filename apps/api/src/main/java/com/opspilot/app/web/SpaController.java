@@ -13,7 +13,7 @@ public class SpaController {
     @GetMapping({
             "/", "/login", "/dashboard", "/tickets", "/tickets/**", "/catalog",
             "/sla", "/assets", "/changes", "/knowledge", "/audit", "/admin",
-            "/notifications"
+            "/security", "/notifications"
     })
     public String index() {
         return "forward:/index.html";

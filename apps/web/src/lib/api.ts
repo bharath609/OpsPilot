@@ -1,4 +1,4 @@
-import type { LoginResponse, User } from './types';
+import type { LoginResponse, MfaEnrollment, MfaStatus, User } from './types';
 
 const API_BASE = '/api/v1';
 const TOKEN_KEY = 'opspilot.accessToken';
@@ -156,19 +156,61 @@ export function apiDelete<T>(path: string): Promise<ApiResult<T>> {
   return send<T>(path, { method: 'DELETE' });
 }
 
-export async function loginRequest(tenantSlug: string, email: string, password: string): Promise<User> {
+export type LoginOutcome =
+  | { user: User }
+  | { mfaRequired: true; mfaToken: string };
+
+export async function loginRequest(tenantSlug: string, email: string, password: string): Promise<LoginOutcome> {
   const result = await send<LoginResponse>('/auth/login', {
     method: 'POST',
     body: { tenantSlug, email, password },
   }, false);
+  if (result.data.mfaRequired && result.data.mfaToken) {
+    return { mfaRequired: true, mfaToken: result.data.mfaToken };
+  }
+  if (!result.data.accessToken || !result.data.user) {
+    throw new ApiError(500, 'invalid_login_response', 'The server did not return a session');
+  }
+  setAccessToken(result.data.accessToken);
+  localStorage.setItem(SESSION_HINT, '1');
+  return { user: result.data.user };
+}
+
+export async function verifyMfa(mfaToken: string, code: string): Promise<User> {
+  const result = await send<LoginResponse>('/auth/mfa/verify', {
+    method: 'POST',
+    body: { mfaToken, code },
+  }, false);
+  if (!result.data.accessToken || !result.data.user) {
+    throw new ApiError(500, 'invalid_login_response', 'The server did not return a session');
+  }
   setAccessToken(result.data.accessToken);
   localStorage.setItem(SESSION_HINT, '1');
   return result.data.user;
 }
 
+export function getMfaStatus(): Promise<ApiResult<MfaStatus>> {
+  return apiGet<MfaStatus>('/auth/mfa/status');
+}
+
+export function enrollMfa(): Promise<ApiResult<MfaEnrollment>> {
+  return apiPost<MfaEnrollment>('/auth/mfa/enroll');
+}
+
+export function activateMfa(code: string): Promise<ApiResult<{ recoveryCodes: string[] }>> {
+  return apiPost<{ recoveryCodes: string[] }>('/auth/mfa/activate', { code });
+}
+
+export function disableMfa(password: string, code: string): Promise<ApiResult<void>> {
+  return apiPost<void>('/auth/mfa/disable', { password, code });
+}
+
 export async function refreshSession(): Promise<User | null> {
   try {
     const result = await send<LoginResponse>('/auth/refresh', { method: 'POST' }, false);
+    if (!result.data.accessToken || !result.data.user) {
+      throw new Error('The refresh response did not contain a session');
+    }
     setAccessToken(result.data.accessToken);
     localStorage.setItem(SESSION_HINT, '1');
     return result.data.user;

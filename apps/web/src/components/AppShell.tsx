@@ -23,6 +23,7 @@ const navItems: NavItem[] = [
   { to: '/knowledge', label: 'Knowledge', glyph: '▥', permission: 'knowledge:read' },
   { to: '/audit', label: 'Audit trail', glyph: '⛓', permission: 'audit:read' },
   { to: '/admin', label: 'Administration', glyph: '⚙', permission: 'user:read' },
+  { to: '/security', label: 'Security', glyph: '⚿' },
   { to: '/notifications', label: 'Notifications', glyph: '○' },
 ];
 
@@ -36,6 +37,7 @@ const titles: Record<string, string> = {
   '/knowledge': 'Knowledge base',
   '/audit': 'Audit trail',
   '/admin': 'Administration',
+  '/security': 'Security',
   '/notifications': 'Notifications',
 };
 

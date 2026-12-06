@@ -52,14 +52,17 @@ public class SecurityConfig {
                 .cors(Customizer.withDefaults())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
-                        .requestMatchers("/api/v1/auth/**").permitAll()
+                        .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh",
+                                "/api/v1/auth/logout", "/api/v1/auth/csrf",
+                                "/api/v1/auth/mfa/verify").permitAll()
+                        .requestMatchers("/api/v1/auth/**").authenticated()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info",
                                 "/actuator/prometheus").permitAll()
                         .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
                         .requestMatchers(HttpMethod.GET, "/api/v1/public/**").permitAll()
                         .requestMatchers("/", "/index.html", "/favicon.ico", "/assets/**",
                                 "/login", "/dashboard", "/tickets/**", "/catalog", "/sla",
-                                "/changes", "/knowledge", "/audit", "/admin", "/notifications")
+                                "/changes", "/knowledge", "/audit", "/admin", "/security", "/notifications")
                         .permitAll()
                         .requestMatchers("/error").permitAll()
                         .anyRequest().authenticated())
@@ -97,9 +100,10 @@ public class SecurityConfig {
             ObjectMapper objectMapper, MeterRegistry meterRegistry, ClientIpResolver clientIpResolver,
             RateLimitStore rateLimitStore, Clock clock,
             @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
-            @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit) {
+            @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit,
+            @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit) {
         return new LoginRateLimitFilter(objectMapper, meterRegistry, clientIpResolver, rateLimitStore,
-                clock, loginLimit, refreshLimit);
+                clock, loginLimit, refreshLimit, mfaLimit);
     }
 
     @Bean

@@ -10,9 +10,22 @@ export interface User {
 }
 
 export interface LoginResponse {
-  accessToken: string;
-  expiresIn: number;
-  user: User;
+  accessToken?: string;
+  expiresIn?: number;
+  user?: User;
+  mfaRequired?: boolean;
+  mfaToken?: string;
+}
+
+export interface MfaStatus {
+  enabled: boolean;
+  pending: boolean;
+  enrolledAt?: string;
+}
+
+export interface MfaEnrollment {
+  secret: string;
+  otpauthUri: string;
 }
 
 export interface CursorPage<T> {

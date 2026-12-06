@@ -72,8 +72,9 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 - An unexpected `Origin` header also returns `403`.
 
 ### `429 Too Many Requests`
-- Login/refresh exceeded the per-source limit (`OPSPILOT_LOGIN_RATE_LIMIT`,
-  `OPSPILOT_REFRESH_RATE_LIMIT`). Honor `Retry-After` or move the limit to a gateway.
+- Login/refresh/MFA exceeded the per-source limit (`OPSPILOT_LOGIN_RATE_LIMIT`,
+  `OPSPILOT_REFRESH_RATE_LIMIT`, `OPSPILOT_MFA_RATE_LIMIT`). Honor `Retry-After` or move the limit
+  to a gateway.
 - If `OPSPILOT_RATE_LIMIT_STORE=redis`, check Redis reachability and
   `opspilot_auth_rate_limit_redis_failures_total`. During an outage the limiter falls back to
   per-instance counters, which weakens but does not disable protection.
@@ -84,6 +85,15 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 - Check the role's permissions in `Permissions.BY_ROLE`.
 - `LEAD` is the only non-admin role with `sla:manage`, `audit:read`, `user:read`, and
   `team:manage`.
+
+### `401` after a correct password
+- The account may have MFA enabled: the login response returns `mfaRequired` and `mfaToken` instead
+  of tokens. Complete `POST /api/v1/auth/mfa/verify` within `OPSPILOT_MFA_CHALLENGE_TTL` (5 minutes
+  by default). A challenge is invalidated after five bad codes.
+- A user who lost the authenticator can spend a recovery code in the same field. If recovery codes
+  are also lost, an operator must disable MFA directly (verified support call only):
+  `update app_user set mfa_enabled = false, mfa_secret = null, mfa_enrolled_at = null where id = '…';`
+  then delete that user's `mfa_recovery_code` and `mfa_challenge` rows.
 
 ### `409 Conflict` on ticket updates
 - The client sent a stale `If-Match`. Re-read the ticket (`GET /tickets/{id}`) and retry with the
@@ -121,6 +131,16 @@ group by tenant_id;
 -- locked accounts
 select id, tenant_id, email, failed_login_attempts, locked_until
 from app_user where locked_until > now();
+
+-- MFA state (never select mfa_secret unless required for support)
+select id, tenant_id, email, mfa_enabled, mfa_enrolled_at
+from app_user where mfa_enabled = true;
+
+-- pending MFA challenges and unused recovery codes per user
+select user_id, count(*) from mfa_challenge
+where consumed_at is null and expires_at > now() group by user_id;
+select user_id, count(*) from mfa_recovery_code
+where used_at is null group by user_id;
 ```
 
 Backups (PostgreSQL):
@@ -150,12 +170,27 @@ acquire a database lease. Before raising replica counts:
 docker compose -f platform/observability/docker-compose.yml up -d
 ```
 
-Prometheus scrapes `host.docker.internal:8080`, loads `alerts.yml`, and forwards alerts to the
-bundled Alertmanager on <http://localhost:9093>; Grafana provisions the OpsPilot dashboard.
-The default Alertmanager receiver drops notifications until you add a real integration in
+Prometheus scrapes `host.docker.internal:8080`, loads `alerts.yml` and `slo.yml`, and forwards
+alerts to the bundled Alertmanager on <http://localhost:9093>; Grafana provisions the OpsPilot
+dashboard. The default Alertmanager receiver drops notifications until you add a real integration in
 `platform/observability/alertmanager.yml`. In Kubernetes, apply
 `platform/k8s/servicemonitor.yaml` or scrape the pods directly. Keep `/actuator/prometheus` off
 the public ingress.
+
+## Retention
+
+`RetentionCleanupJob` runs hourly under a database lease and deletes rows that only serve replay
+protection or diagnostics:
+
+| Data | Default retention | Setting |
+| --- | --- | --- |
+| Expired/revoked refresh tokens | 30 days after expiry or revocation | `opspilot.retention.refresh-token` |
+| Idempotency records | 24 hours | `opspilot.retention.idempotency` |
+| Consumed/expired MFA challenges | 1 day past expiry | `opspilot.retention.mfa-challenge` |
+| Published outbox events | 30 days after publication | `opspilot.retention.outbox` |
+
+Watch `opspilot_retention_deleted_total{type=...}`. Audit events are intentionally not part of this
+job; keep them according to the audit-retention policy and archive them before pruning.
 
 ## Kubernetes deployment
 

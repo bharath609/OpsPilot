@@ -30,6 +30,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
 
     private static final String LOGIN_PATH = "/api/v1/auth/login";
     private static final String REFRESH_PATH = "/api/v1/auth/refresh";
+    private static final String MFA_VERIFY_PATH = "/api/v1/auth/mfa/verify";
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final ObjectMapper objectMapper;
@@ -39,12 +40,14 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     private final Clock clock;
     private final int loginLimit;
     private final int refreshLimit;
+    private final int mfaLimit;
 
     public LoginRateLimitFilter(ObjectMapper objectMapper, MeterRegistry meterRegistry,
                                 ClientIpResolver clientIpResolver, RateLimitStore rateLimitStore,
                                 Clock clock,
                                 @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
-                                @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit) {
+                                @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit,
+                                @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit) {
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
         this.clientIpResolver = clientIpResolver;
@@ -52,6 +55,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         this.clock = clock;
         this.loginLimit = loginLimit;
         this.refreshLimit = refreshLimit;
+        this.mfaLimit = mfaLimit;
     }
 
     @Override
@@ -60,14 +64,16 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         String path = request.getRequestURI();
-        return !LOGIN_PATH.equals(path) && !REFRESH_PATH.equals(path);
+        return !LOGIN_PATH.equals(path) && !REFRESH_PATH.equals(path)
+                && !MFA_VERIFY_PATH.equals(path);
     }
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response,
                                     FilterChain filterChain) throws ServletException, IOException {
         String endpoint = request.getRequestURI();
-        int limit = LOGIN_PATH.equals(endpoint) ? loginLimit : refreshLimit;
+        int limit = LOGIN_PATH.equals(endpoint) ? loginLimit
+                : MFA_VERIFY_PATH.equals(endpoint) ? mfaLimit : refreshLimit;
         Instant now = clock.instant();
         String key = endpoint + "|" + clientIpResolver.resolve(request);
 
