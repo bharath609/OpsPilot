@@ -56,7 +56,7 @@ Adopt a deployment baseline with these changes:
   JJWT moves.
 - Redis becomes another dependency when shared limiting is enabled. The fallback preserves
   availability but weakens the limit during a Redis outage.
-- The outbox relay and SLA evaluator still assume one writer; replica scaling requires leader
-  election or tenant sharding.
+- The outbox relay and SLA evaluator are lease-coordinated ([ADR 0007](0007-scheduler-lease.md));
+  delivery remains at-least-once, so consumers must be idempotent.
 - Capacity is not certified. The k6 script is a starting point; production sizing requires a
   staging run with production-like data and PostgreSQL.

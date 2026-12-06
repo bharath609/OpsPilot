@@ -65,6 +65,18 @@ groups:
           summary: SLA breaches are recorded
           description: At least one SLA clock is in the breached state; inspect the SLA report.
 
+      - alert: OpsPilotSchedulerInactive
+        expr: |
+          increase(opspilot_scheduler_lease_acquired_total{job="opspilot",name="outbox-relay"}[15m]) == 0
+          or
+          increase(opspilot_scheduler_lease_acquired_total{job="opspilot",name="sla-evaluator"}[15m]) == 0
+        for: 5m
+        labels:
+          severity: critical
+        annotations:
+          summary: A background scheduler has stopped acquiring its lease
+          description: No replica has renewed the outbox relay or SLA evaluator lease for 15 minutes.
+
   - name: opspilot-security
     rules:
       - alert: OpsPilotAuthRateLimited

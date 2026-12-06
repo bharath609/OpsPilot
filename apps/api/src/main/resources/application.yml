@@ -88,9 +88,11 @@ opspilot:
   outbox:
     relay-ms: 5000
     initial-delay-ms: 10000
+    lease-ttl: PT30S
   sla:
     evaluate-ms: 60000
     initial-delay-ms: 20000
+    lease-ttl: PT5M
 
 logging:
   level:

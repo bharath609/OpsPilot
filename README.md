@@ -86,7 +86,7 @@ All of the following are implemented and exercised end to end (HTTP + UI):
   JSON/ECS logging profile.
 - Prometheus metrics (`/actuator/prometheus`), liveness/readiness probes, and optional OTLP
   tracing. Business gauges cover outbox backlog/age and SLA clock states. A provisioned
-  Prometheus/Grafana stack and alert rules live in `platform/observability`.
+  Prometheus/Alertmanager/Grafana stack and alert rules live in `platform/observability`.
 - CSP, HSTS, `X-Frame-Options: DENY`, `Referrer-Policy`, and `Permissions-Policy` headers.
 - OpenAPI 3 via springdoc (`/v3/api-docs`, `/swagger-ui.html`).
 - Responsive React SPA embedded in the Spring Boot jar for single-artifact deployment.
@@ -307,10 +307,10 @@ A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
 mvn -B test
 ```
 
-The suite currently contains **42 tests**, all passing: H2 13, PostgreSQL 14, auth rate-limit 2,
-Redis limiter 1, business-calendar 9, ticketing rules 3. The PostgreSQL and Redis suites require a
-running Docker-compatible engine; Testcontainers automatically skips them when Docker is
-unavailable.
+The suite currently contains **44 tests**, all passing: H2 13, PostgreSQL 14, auth rate-limit 2,
+Redis limiter 1, scheduler lease 2, business-calendar 9, ticketing rules 3. The PostgreSQL and
+Redis suites require a running Docker-compatible engine; Testcontainers automatically skips them
+when Docker is unavailable.
 
 - `BusinessCalendarCalculatorTest` — working-hour arithmetic, weekends, and time-zone edges.
 - `TicketingRulesTest` — impact × urgency priority derivation and lifecycle transition rules.
@@ -325,6 +325,8 @@ unavailable.
   traffic passthrough.
 - `RedisRateLimitStoreTest` — two store instances observe one shared Redis counter and the
   window TTL is applied.
+- `SchedulerLeaseIntegrationTest` — one replica holds the outbox/SLA lease, a second replica is
+  blocked, and an expired lease can be taken over.
 
 Browser smoke tests (Playwright, Chromium) run against a packaged jar:
 
@@ -359,7 +361,7 @@ docs/
   security/threat-model.md
   runbook.md
 platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
-platform/observability/        Prometheus, alert rules, provisioned Grafana dashboard
+platform/observability/        Prometheus, Alertmanager, alert rules, Grafana dashboard
 platform/k8s/                  Deployment, Redis, ingress, autoscaling, network policy
 platform/loadtest/             k6 authenticated read-path load test
 .github/workflows/ci.yml       Test, browser smoke, container scan, compose verification
@@ -399,13 +401,15 @@ These are deliberate scope boundaries, not hidden failures:
 - **No OIDC/SSO or MFA.** Local credentials only. Enterprise SSO is a documented target.
 - **No attachments or email ingestion.** Ticket comments are text only.
 - **Outbox relay is in-process.** Events are persisted transactionally and drained by a
-  scheduled relay; a real Kafka consumer and dead-letter handling are not included.
-- **Observability stack is included but not SLO-tuned.** Prometheus rules and a Grafana dashboard
-  are in `platform/observability`; alert routing, retention, log aggregation, and SLO targets are
-  deployment decisions. Rate limiting is shared through Redis when `OPSPILOT_RATE_LIMIT_STORE=redis`;
-  the in-memory fallback is per instance.
-- **No horizontal-scaling tuning.** The outbox relay and SLA evaluator assume a single writer;
-  running multiple replicas requires leader election or partitioning.
+  scheduled relay; a real Kafka consumer and dead-letter handling are not included. Delivery is
+  at-least-once, so consumers must be idempotent.
+- **Observability stack is included but not SLO-tuned.** Prometheus, Alertmanager, alert rules,
+  and a Grafana dashboard are in `platform/observability`; receiver routing, retention, log
+  aggregation, and SLO targets are deployment decisions. Rate limiting is shared through Redis
+  when `OPSPILOT_RATE_LIMIT_STORE=redis`; the in-memory fallback is per instance.
+- **Schedulers coordinate through a database lease.** The outbox relay and SLA evaluator acquire
+  a TTL lease (`scheduler_lease`) so replicas do not run them concurrently. The lease expires if
+  a replica crashes, and delivery remains at-least-once across failover.
 - **H2 file database locally.** PostgreSQL 16 is exercised by Testcontainers and compose, and a
   k6 script is included, but capacity and failover have not been load-tested here.
 - **No full-text search engine.** Ticket search is a bounded database query.
@@ -444,4 +448,5 @@ testing, see [platform/loadtest/README.md](platform/loadtest/README.md).
   [transactional outbox](docs/adr/0003-transactional-outbox.md) ·
   [token strategy](docs/adr/0004-access-and-refresh-tokens.md) ·
   [production baseline](docs/adr/0005-production-baseline.md) ·
-  [deployment baseline](docs/adr/0006-production-deployment-baseline.md)
+  [deployment baseline](docs/adr/0006-production-deployment-baseline.md) ·
+  [scheduler lease](docs/adr/0007-scheduler-lease.md)

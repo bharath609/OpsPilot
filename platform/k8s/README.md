@@ -53,6 +53,11 @@ Flyway runs at startup. PostgreSQL advisory locking serialises concurrent migrat
 during the first rollout with multiple replicas, start one replica first if your database
 provider serialises DDL poorly.
 
+The outbox relay and SLA evaluator acquire a database lease (`scheduler_lease`), so the two
+replicas do not run duplicate schedulers. Watch
+`opspilot_scheduler_lease_acquired_total{name="outbox-relay"}` and
+`...{name="sla-evaluator"}`; exactly one replica should be acquiring each lease at a time.
+
 ## 5. Service monitor (optional)
 
 ```bash
@@ -61,13 +66,20 @@ kubectl apply -f platform/k8s/servicemonitor.yaml
 
 ## Production checklist
 
+Checked items are provided by the manifests in this directory. Unchecked items need platform or
+product action; do not treat the manifests as a turnkey production deployment.
+
+- [x] TLS terminated at the ingress; `OPSPILOT_COOKIE_SECURE=true`
+- [x] `OPSPILOT_SEED=false` in the production ConfigMap
+- [x] Pod security restricted: non-root, read-only root filesystem, dropped capabilities,
+      `RuntimeDefault` seccomp
+- [x] Image built and scanned in CI (Trivy, HIGH/CRITICAL)
+- [x] Scheduler lease prevents duplicate outbox relay and SLA evaluator across replicas
 - [ ] Real secrets from a secret manager, not `secret.example.yaml`
-- [ ] TLS terminated at the ingress; `OPSPILOT_COOKIE_SECURE=true`
-- [ ] `OPSPILOT_SEED=false` and demo users removed
+- [ ] Pin the deployed image by digest instead of a mutable tag
 - [ ] PostgreSQL backups and point-in-time recovery tested
-- [ ] Redis persistence/HA (or accept local fallback) decided
-- [ ] Prometheus scraping `opspilot-api` and alerts routed to Alertmanager
-- [ ] OTLP endpoint configured if tracing is desired
-- [ ] Pod security standards restricted; image scanned and pinned by digest
+- [ ] Redis persistence/HA (or accept the local fallback) decided
+- [ ] Prometheus scraping every replica and alerts routed to a real Alertmanager receiver
+- [ ] `OTEL_EXPORTER_OTLP_ENDPOINT` pointed at your collector, or removed
 - [ ] Load test executed against a staging copy (`platform/loadtest`)
 - [ ] Rollback rehearsed (`kubectl rollout undo deploy/opspilot-api`)

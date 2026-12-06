@@ -97,7 +97,8 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 
 ### Outbox not draining
 - Check `logging.level.com.opspilot` for relay errors.
-- Confirm only one writer/replica is running (the relay is single-writer today).
+- Confirm a healthy replica holds the lease: `opspilot_scheduler_lease_acquired_total{name="outbox-relay"}`
+  should keep increasing, while other replicas record `opspilot_scheduler_lease_skipped_total`.
 - If Kafka is enabled, verify broker reachability; events remain in the outbox for retry.
 
 ## Database tasks
@@ -131,12 +132,16 @@ pg_restore -d opspilot --clean --if-exists opspilot-YYYY-MM-DD.dump
 
 ## Scaling checklist
 
-Before running more than one API replica:
+The outbox relay and SLA evaluator are already safe to run on multiple replicas because they
+acquire a database lease. Before raising replica counts:
 
-1. Elect a single outbox relay, or switch to `FOR UPDATE SKIP LOCKED` claiming.
-2. Elect a single SLA evaluator, or shard tenants across evaluators.
-3. Set `OPSPILOT_RATE_LIMIT_STORE=redis` and point `OPSPILOT_REDIS_HOST` at shared Redis.
-4. Scrape every replica and route the alerts in `platform/observability/alerts.yml`.
+1. Confirm `opspilot_scheduler_lease_acquired_total` increases on exactly one replica per
+   scheduler, and that `scheduler_lease` rows are advancing.
+2. Set `OPSPILOT_RATE_LIMIT_STORE=redis` and point `OPSPILOT_REDIS_HOST` at shared Redis.
+3. Scrape every replica and route the alerts in `platform/observability/alerts.yml` to a real
+   Alertmanager receiver.
+4. Keep `outbox.lease-ttl` comfortably above the longest relay batch, and `sla.lease-ttl` above
+   the longest evaluation run.
 5. Load-test against staging with production-sized PostgreSQL before raising replica counts.
 
 ## Observability
@@ -145,9 +150,12 @@ Before running more than one API replica:
 docker compose -f platform/observability/docker-compose.yml up -d
 ```
 
-Prometheus scrapes `host.docker.internal:8080`; Grafana provisions the OpsPilot dashboard and
-Prometheus loads `alerts.yml`. In Kubernetes, apply `platform/k8s/servicemonitor.yaml` or scrape
-the pods directly. Keep `/actuator/prometheus` off the public ingress.
+Prometheus scrapes `host.docker.internal:8080`, loads `alerts.yml`, and forwards alerts to the
+bundled Alertmanager on <http://localhost:9093>; Grafana provisions the OpsPilot dashboard.
+The default Alertmanager receiver drops notifications until you add a real integration in
+`platform/observability/alertmanager.yml`. In Kubernetes, apply
+`platform/k8s/servicemonitor.yaml` or scrape the pods directly. Keep `/actuator/prometheus` off
+the public ingress.
 
 ## Kubernetes deployment
 
@@ -163,14 +171,16 @@ kubectl -n opspilot create secret generic opspilot-secrets \
 kubectl -n opspilot rollout status deploy/opspilot-api --timeout=5m
 ```
 
-Flyway runs at startup. The outbox relay and SLA evaluator are still single-writer assumptions;
-scale those deliberately rather than assuming the HPA is safe for every component.
+Flyway runs at startup. The outbox relay and SLA evaluator acquire a database lease, so the
+replicas in this manifest do not run duplicate schedulers. Delivery remains at-least-once, and
+the HPA still needs a staging load test before its thresholds are trusted.
 
 ## Load testing
 
 ```powershell
-docker run --rm -i -e BASE_URL=http://host.docker.internal:8080 `
-  grafana/k6:0.58.0 run - < platform/loadtest/read-paths.js
+Get-Content -Raw platform\loadtest\read-paths.js | docker run --rm -i `
+  -e BASE_URL=http://host.docker.internal:8080 `
+  grafana/k6:0.58.0 run -
 ```
 
 Watch error rate, p95 latency, heap, and outbox lag. Treat the k6 thresholds as a starting point,

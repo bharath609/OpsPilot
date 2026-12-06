@@ -82,8 +82,9 @@ tenant ─┬─< app_user ──< user_role >── role
 ```
 
 Every tenant-owned table carries `tenant_id`. Unique constraints are tenant-scoped (for
-example `(tenant_id, ticket_number)`, `(tenant_id, email)`, `(tenant_id, tag)`). The complete
-schema is in `apps/api/src/main/resources/db/migration/V1__baseline.sql`.
+example `(tenant_id, ticket_number)`, `(tenant_id, email)`, `(tenant_id, tag)`). Migrations are
+in `apps/api/src/main/resources/db/migration`; `scheduler_lease` (V3) is the non-tenant
+coordination table used by background schedulers.
 
 ## Ticketing lifecycle
 
@@ -167,11 +168,11 @@ stops the SLA clock.
 
 ## Scaling notes
 
-The current design is a single-writer deployment:
-
-- The outbox relay should use leader election or a partitioned claim query before running
-  multiple replicas.
-- The SLA evaluator should likewise be singleton-elected or sharded by tenant.
+- Background schedulers coordinate through a database lease (`scheduler_lease`). Only the owner
+  of a non-expired `outbox-relay` or `sla-evaluator` lease runs that job; each tick renews the
+  lease, and another replica takes over after the TTL if the owner dies.
+- Outbox delivery remains at-least-once. Consumers must be idempotent because a failover can
+  replay a batch that was published but not yet marked.
 - Sessions are stateless (JWT), so read replicas can be added for query endpoints.
 - Hot-path indexes cover `(tenant_id, status)`, `(tenant_id, assignee_id)`,
   `(tenant_id, occurred_at)`, and `(tenant_id, resolution_due_at)`.

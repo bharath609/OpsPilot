@@ -12,8 +12,10 @@ docker compose -f platform/observability/docker-compose.yml up -d
 ```
 
 - Prometheus: <http://localhost:9090>
-- Grafana: <http://localhost:3000> (default `admin` / `change-me`; override with
-  `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD`)
+- Alertmanager: <http://localhost:9093>
+- Grafana: <http://localhost:3000> (default `admin` / `change-me`; override credentials with
+  `GRAFANA_ADMIN_USER` and `GRAFANA_ADMIN_PASSWORD`, or the host port with `GRAFANA_PORT` if
+  3000 is already in use)
 - Dashboard: **OpsPilot → OpsPilot Operations**
 
 The scrape target is `host.docker.internal:8080`. On Linux, Docker Compose maps that name
@@ -32,11 +34,15 @@ through `extra_hosts: host.docker.internal:host-gateway`. For a remote API, edit
 | `OpsPilotOutboxBacklog` | more than 100 pending outbox events for 10m |
 | `OpsPilotOutboxStalled` | oldest pending event older than 5m |
 | `OpsPilotSlaBreaches` | any SLA clock in `breached` for 5m |
+| `OpsPilotSchedulerInactive` | no replica has acquired a scheduler lease for 15m |
 | `OpsPilotAuthRateLimited` | sustained auth throttling |
 | `OpsPilotRedisRateLimiterDegraded` | Redis limiter fallback observed |
 | `OpsPilotHeapPressure` | heap above 90% for 10m |
 
-Prometheus evaluates the rules; connect Alertmanager (not bundled) to route them.
+Prometheus evaluates the rules and forwards them to the bundled Alertmanager. The default
+receiver in `alertmanager.yml` drops notifications; add a Slack, PagerDuty, webhook, or email
+receiver before relying on it. In Kubernetes, point Prometheus at your cluster Alertmanager or
+use the Prometheus Operator's `Alertmanager` resource instead.
 
 ## Production notes
 

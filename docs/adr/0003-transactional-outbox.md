@@ -33,8 +33,9 @@ Use a **transactional outbox**:
 
 **Negative**
 - Event delivery is eventually consistent, not synchronous.
-- The relay is in-process and assumes a single writer today; multiple replicas need leader
-  election or a `SELECT … FOR UPDATE SKIP LOCKED` claim strategy.
+- The relay is in-process. Multiple replicas coordinate through a database lease
+  ([ADR 0007](0007-scheduler-lease.md)), but delivery is still at-least-once: a failover can
+  replay a batch that was published but not yet marked.
 - Requires housekeeping for dispatched rows.
 
 ## Follow-ups

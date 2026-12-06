@@ -39,7 +39,7 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 | CSRF on refresh/logout | Tampering | `SameSite=Strict`, narrow cookie path, CORS allowlist, explicit Origin guard, and a double-submit CSRF token | A compromised same-origin script can read the CSRF cookie |
 | SQL injection | Tampering | JPA/parameterized queries; no string-built SQL from input | Low |
 | Audit tampering | Repudiation | SHA-256 chain with previous-hash linkage; append-only writes | A DB administrator can rewrite the whole chain; anchor hashes externally |
-| Event loss / duplication | Tampering / DoS | Transactional outbox; at-least-once delivery; consumers must be idempotent | Relay is single-writer today |
+| Event loss / duplication | Tampering / DoS | Transactional outbox; at-least-once delivery; a database lease keeps one active relay; consumers must be idempotent | A failover can replay a published batch, so duplicates are still possible |
 | Enumeration via errors | Information disclosure | Uniform 404 for cross-tenant resources; no stack traces; generic auth errors | Timing differences are possible |
 | Resource exhaustion | Denial of service | Bounded page sizes, validation, per-source auth rate limits | No general API quotas or WAF |
 | Sensitive data in logs | Information disclosure | Structured logs avoid passwords/tokens; only correlation ids | Review new log statements |
