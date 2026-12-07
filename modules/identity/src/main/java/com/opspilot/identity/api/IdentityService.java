@@ -94,6 +94,6 @@ public class IdentityService implements IdentityApi {
         Set<String> roleCodes = new LinkedHashSet<>();
         user.getRoles().forEach(role -> roleCodes.add(role.getCode()));
         return new UserView(user.getId(), user.getTenantId(), user.getEmail(), user.getDisplayName(),
-                user.getStatus(), roleCodes);
+                user.getStatus(), roleCodes, user.isMfaEnabled());
     }
 }

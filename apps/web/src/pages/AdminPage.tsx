@@ -36,6 +36,7 @@ export function AdminPage() {
   const [members, setMembers] = useState<AdminUser[]>([]);
   const [memberId, setMemberId] = useState('');
   const [memberError, setMemberError] = useState<string | null>(null);
+  const [resettingMfa, setResettingMfa] = useState<string | null>(null);
 
   const isAdmin = user?.roles.includes('ADMIN') ?? false;
   const manageTeams = can(user, 'team:manage');
@@ -151,6 +152,28 @@ export function AdminPage() {
     }
   }
 
+  async function resetMfa(candidate: AdminUser) {
+    const confirmed = window.confirm(
+      `Reset two-factor authentication for ${candidate.displayName}? `
+      + 'Their authenticator and unused recovery codes will stop working.',
+    );
+    if (!confirmed) {
+      return;
+    }
+    setResettingMfa(candidate.id);
+    setError(null);
+    try {
+      await apiPost<void>(`/users/${candidate.id}/mfa/reset`);
+      setUsers((current) => current?.map((row) => (
+        row.id === candidate.id ? { ...row, mfaEnabled: false } : row
+      )) ?? current);
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to reset two-factor authentication');
+    } finally {
+      setResettingMfa(null);
+    }
+  }
+
   if (error) {
     return <ErrorBanner message={error} />;
   }
@@ -200,7 +223,7 @@ export function AdminPage() {
           <div className="table-wrap">
             <table className="data-table">
               <thead>
-                <tr><th>User</th><th>Email</th><th>Roles</th><th>Status</th></tr>
+                <tr><th>User</th><th>Email</th><th>Roles</th><th>MFA</th><th>Status</th></tr>
               </thead>
               <tbody>
                 {users.map((candidate) => (
@@ -217,6 +240,20 @@ export function AdminPage() {
                         {candidate.roles.map((role) => (
                           <span key={role} className="badge badge-neutral">{role}</span>
                         ))}
+                      </div>
+                    </td>
+                    <td>
+                      <div className="badge-row">
+                        <span className={`badge ${candidate.mfaEnabled ? 'badge-success' : 'badge-neutral'}`}>
+                          {candidate.mfaEnabled ? 'Enabled' : 'Off'}
+                        </span>
+                        {isAdmin && candidate.mfaEnabled && (
+                          <button type="button" className="ghost-button compact"
+                            disabled={resettingMfa === candidate.id}
+                            onClick={() => resetMfa(candidate)}>
+                            {resettingMfa === candidate.id ? 'Resetting…' : 'Reset'}
+                          </button>
+                        )}
                       </div>
                     </td>
                     <td><StatusBadge value={candidate.status} label={candidate.status === 'ACTIVE' ? 'Active' : candidate.status} /></td>

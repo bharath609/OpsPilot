@@ -23,6 +23,7 @@ public interface IdentityApi {
 
     boolean hasRole(UUID tenantId, UUID userId, String roleCode);
 
-    record UserView(UUID id, UUID tenantId, String email, String displayName, String status, Set<String> roles) {
+    record UserView(UUID id, UUID tenantId, String email, String displayName, String status,
+                    Set<String> roles, boolean mfaEnabled) {
     }
 }

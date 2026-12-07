@@ -367,12 +367,16 @@ Notifications are always scoped to the calling user.
 ```http
 GET  /users
 POST /users                    # ADMIN only
+POST /users/{id}/mfa/reset     # ADMIN only; clears TOTP and recovery codes, revokes refresh tokens
 GET  /teams
 POST /teams                    # team:manage
 GET  /teams/{id}/members
 POST /teams/{id}/members       # team:manage
 GET  /tenant
 ```
+
+`GET /users` includes `mfaEnabled` so the administration UI can show second-factor state and offer
+the reset action. The reset is recorded in the audit trail as `user.mfa.reset`.
 
 Create a user:
 

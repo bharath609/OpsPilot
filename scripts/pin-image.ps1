@@ -7,7 +7,9 @@ param(
     [int]$TimeoutSeconds = 300
 )
 
-$ErrorActionPreference = "Stop"
+# kubectl writes warnings to stderr; keep them from aborting the script and
+# rely on the explicit $LASTEXITCODE checks below.
+$ErrorActionPreference = "Continue"
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {
     throw "docker is not on PATH"
 }
@@ -22,12 +24,12 @@ if ($LASTEXITCODE -ne 0 -or [string]::IsNullOrWhiteSpace($digest)) {
 
 $pinned = "$Image@$digest"
 Write-Host "Pinned image: $pinned"
-kubectl -n $Namespace set image "deploy/$Deployment" "$Container=$pinned"
+kubectl -n $Namespace set image "deploy/$Deployment" "$Container=$pinned" 2>&1
 if ($LASTEXITCODE -ne 0) {
     throw "kubectl set image failed"
 }
 
-kubectl -n $Namespace rollout status "deploy/$Deployment" --timeout="$($TimeoutSeconds)s"
+kubectl -n $Namespace rollout status "deploy/$Deployment" --timeout="$($TimeoutSeconds)s" 2>&1
 if ($LASTEXITCODE -ne 0) {
     throw "Rollout did not become healthy within $TimeoutSeconds seconds"
 }

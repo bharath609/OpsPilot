@@ -91,7 +91,10 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
   of tokens. Complete `POST /api/v1/auth/mfa/verify` within `OPSPILOT_MFA_CHALLENGE_TTL` (5 minutes
   by default). A challenge is invalidated after five bad codes.
 - A user who lost the authenticator can spend a recovery code in the same field. If recovery codes
-  are also lost, an operator must disable MFA directly (verified support call only):
+  are also lost, a tenant administrator can clear the second factor from **Administration → Users**
+  (MFA column → Reset), or call
+  `POST /api/v1/users/{id}/mfa/reset`. The reset is audited as `user.mfa.reset` and revokes that
+  user's refresh tokens. Break-glass SQL remains available but bypasses the audit trail:
   `update app_user set mfa_enabled = false, mfa_secret = null, mfa_enrolled_at = null where id = '…';`
   then delete that user's `mfa_recovery_code` and `mfa_challenge` rows.
 
@@ -177,6 +180,10 @@ dashboard. The default Alertmanager receiver drops notifications until you add a
 `platform/k8s/servicemonitor.yaml` or scrape the pods directly. Keep `/actuator/prometheus` off
 the public ingress.
 
+The rule files, the Alertmanager configuration, and the full Prometheus → Alertmanager → webhook
+delivery path were rehearsed locally; see `docs/rehearsals.md`. Production still needs a real
+receiver with credentials and an escalation policy.
+
 ## Retention
 
 `RetentionCleanupJob` runs hourly under a database lease and deletes rows that only serve replay
@@ -215,7 +222,9 @@ kubectl -n opspilot rollout status deploy/opspilot-api --timeout=5m
 The preflight rejects H2, development signing keys, insecure cookies, seed data, localhost origins,
 and an invalid pool size. It prints the platform checks that remain (secret manager, TLS/DNS, backup
 restore, alert routing, staging load test, rollback rehearsal). An External Secrets template and a
-backup CronJob are in `platform/k8s/`.
+backup CronJob are in `platform/k8s/`. A local kind rehearsal of the rollout, digest pinning,
+rollback, and logical restore is recorded in `docs/rehearsals.md`; it does not replace a staging
+rehearsal against the real database and ingress.
 
 Flyway runs at startup. The outbox relay and SLA evaluator acquire a database lease, so the
 replicas in this manifest do not run duplicate schedulers. Delivery remains at-least-once, and
@@ -234,7 +243,9 @@ Get-Content -Raw platform\loadtest\read-paths.js | docker run --rm -i `
 ```
 
 Watch error rate, p95 latency, heap, and outbox lag. Treat the k6 thresholds as a starting point,
-not a capacity guarantee.
+not a capacity guarantee. A local 20-VU rehearsal passed all thresholds (p95 31.8 ms, 0% failed);
+see `docs/rehearsals.md`. Run the same script against a staging copy before changing replica counts
+or HPA thresholds.
 
 ## Security incident first steps
 

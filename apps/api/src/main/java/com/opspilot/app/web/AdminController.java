@@ -1,12 +1,15 @@
 package com.opspilot.app.web;
 
+import com.opspilot.audit.api.AuditService;
 import com.opspilot.common.error.ApiException;
 import com.opspilot.common.security.CurrentUser;
 import com.opspilot.common.security.CurrentUserContext;
 import com.opspilot.common.tenant.TenantContext;
+import com.opspilot.identity.api.AuthService;
 import com.opspilot.identity.api.IdentityApi;
 import com.opspilot.identity.api.IdentityService;
 import com.opspilot.organization.api.OrganizationApi;
+import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -25,12 +28,17 @@ public class AdminController {
     private final IdentityApi identity;
     private final IdentityService identityService;
     private final OrganizationApi organization;
+    private final AuthService authService;
+    private final AuditService audit;
 
     public AdminController(IdentityApi identity, IdentityService identityService,
-                           OrganizationApi organization) {
+                           OrganizationApi organization, AuthService authService,
+                           AuditService audit) {
         this.identity = identity;
         this.identityService = identityService;
         this.organization = organization;
+        this.authService = authService;
+        this.audit = audit;
     }
 
     @GetMapping("/users")
@@ -106,6 +114,24 @@ public class AdminController {
         return organization.requireTenant(TenantContext.require());
     }
 
+    /**
+     * Clears a user's TOTP secret and recovery codes so a lost authenticator
+     * does not lock them out permanently. Tenant admins only; the reset is
+     * audited and revokes the target's refresh tokens.
+     */
+    @PostMapping("/users/{id}/mfa/reset")
+    public ResponseEntity<Void> resetMfa(@PathVariable UUID id) {
+        CurrentUser caller = CurrentUserContext.require();
+        if (!caller.isAdmin()) {
+            throw ApiException.forbidden("Only tenant administrators may reset two-factor authentication");
+        }
+        UUID tenantId = TenantContext.require();
+        authService.resetMfa(tenantId, id);
+        audit.record("user.mfa.reset", "user", id,
+                "Two-factor authentication reset by administrator " + caller.email());
+        return ResponseEntity.noContent().build();
+    }
+
     private void requireUserRead() {
         if (!CurrentUserContext.require().hasPermission("user:read")
                 && !CurrentUserContext.require().isAdmin()) {
@@ -114,10 +140,12 @@ public class AdminController {
     }
 
     private UserView toView(IdentityApi.UserView user) {
-        return new UserView(user.id(), user.email(), user.displayName(), user.status(), user.roles());
+        return new UserView(user.id(), user.email(), user.displayName(), user.status(), user.roles(),
+                user.mfaEnabled());
     }
 
-    public record UserView(UUID id, String email, String displayName, String status, Set<String> roles) {
+    public record UserView(UUID id, String email, String displayName, String status, Set<String> roles,
+                           boolean mfaEnabled) {
     }
 
     public record CreateUserRequest(String email, String displayName, String password,

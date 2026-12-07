@@ -44,6 +44,10 @@ receiver in `alertmanager.yml` drops notifications; add a Slack, PagerDuty, webh
 receiver before relying on it. In Kubernetes, point Prometheus at your cluster Alertmanager or
 use the Prometheus Operator's `Alertmanager` resource instead.
 
+The rule files were validated with `promtool`, the configuration with `amtool`, and a firing alert
+was delivered through Prometheus → Alertmanager → a local webhook receiver. That rehearsal proves
+the wiring, not that a production on-call integration exists; see `docs/rehearsals.md`.
+
 ## SLO rules
 
 `slo.yml` adds recording rules and provisional burn-rate alerts:

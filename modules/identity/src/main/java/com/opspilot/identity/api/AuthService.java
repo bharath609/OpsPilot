@@ -260,6 +260,26 @@ public class AuthService {
         refreshTokens.revokeAllForUser(userId, now);
     }
 
+    /**
+     * Administrative recovery path for a lost authenticator. Clears the secret,
+     * recovery codes, and any pending challenge, and revokes refresh tokens so
+     * existing sessions cannot outlive the reset. The caller must be a tenant
+     * administrator; authorization is enforced by the web layer.
+     */
+    @Transactional
+    public void resetMfa(UUID tenantId, UUID userId) {
+        AppUser user = requireUser(tenantId, userId);
+        if (!user.isMfaEnabled() && !user.isMfaPending()) {
+            throw ApiException.badRequest("Two-factor authentication is not enabled");
+        }
+        Instant now = clock.instant();
+        user.disableMfa(now);
+        users.save(user);
+        recoveryCodes.deleteForUser(tenantId, userId);
+        challenges.deleteForUser(tenantId, userId);
+        refreshTokens.revokeAllForUser(userId, now);
+    }
+
     @Transactional(readOnly = true)
     public MfaStatus mfaStatus(UUID tenantId, UUID userId) {
         AppUser user = requireUser(tenantId, userId);
@@ -341,7 +361,7 @@ public class AuthService {
         Set<String> roles = new LinkedHashSet<>();
         user.getRoles().forEach(role -> roles.add(role.getCode()));
         return new IdentityApi.UserView(user.getId(), user.getTenantId(), user.getEmail(),
-                user.getDisplayName(), user.getStatus(), roles);
+                user.getDisplayName(), user.getStatus(), roles, user.isMfaEnabled());
     }
 
     public record LoginResult(String accessToken, long expiresInSeconds, String refreshToken,

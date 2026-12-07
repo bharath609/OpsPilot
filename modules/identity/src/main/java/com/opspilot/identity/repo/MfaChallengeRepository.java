@@ -17,4 +17,8 @@ public interface MfaChallengeRepository extends JpaRepository<MfaChallenge, UUID
     @Modifying
     @Query("delete from MfaChallenge challenge where challenge.expiresAt < :cutoff")
     int deleteExpiredBefore(@Param("cutoff") Instant cutoff);
+
+    @Modifying
+    @Query("delete from MfaChallenge challenge where challenge.tenantId = :tenantId and challenge.userId = :userId")
+    int deleteForUser(@Param("tenantId") UUID tenantId, @Param("userId") UUID userId);
 }

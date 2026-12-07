@@ -352,6 +352,50 @@ abstract class AbstractApiIntegrationTest {
         assertFalse(afterDisable.get("accessToken").asText().isBlank());
     }
 
+    @Test
+    void adminCanResetAnotherUsersMfaAndTheResetIsAudited() {
+        JsonNode targetSession = login("acme", "agent2@acme.test");
+        String targetToken = targetSession.get("accessToken").asText();
+        ResponseEntity<JsonNode> enrolled = post("/api/v1/auth/mfa/enroll", targetToken, null, Map.of());
+        String secret = enrolled.getBody().get("secret").asText();
+        ResponseEntity<JsonNode> activated = post("/api/v1/auth/mfa/activate", targetToken, null,
+                Map.of("code", totp.generateCode(secret, Instant.now())));
+        assertEquals(HttpStatus.OK, activated.getStatusCode());
+
+        JsonNode adminSession = login("acme", "admin@acme.test");
+        String adminToken = adminSession.get("accessToken").asText();
+        ResponseEntity<JsonNode> users = get("/api/v1/users", adminToken);
+        String targetId = null;
+        for (JsonNode candidate : users.getBody()) {
+            if ("agent2@acme.test".equals(candidate.get("email").asText())) {
+                targetId = candidate.get("id").asText();
+                assertTrue(candidate.get("mfaEnabled").asBoolean());
+            }
+        }
+        assertNotNull(targetId, "agent2 must be listed for the tenant admin");
+
+        ResponseEntity<JsonNode> forbidden = post("/api/v1/users/" + targetId + "/mfa/reset",
+                login("acme", "agent@acme.test").get("accessToken").asText(), null, Map.of());
+        assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode(),
+                "non-admins must not reset another user's second factor");
+
+        ResponseEntity<JsonNode> reset = post("/api/v1/users/" + targetId + "/mfa/reset",
+                adminToken, null, Map.of());
+        assertEquals(HttpStatus.NO_CONTENT, reset.getStatusCode());
+
+        JsonNode afterReset = login("acme", "agent2@acme.test");
+        JsonNode mfaRequired = afterReset.get("mfaRequired");
+        assertTrue(mfaRequired == null || !mfaRequired.asBoolean(),
+                "MFA must be disabled after an administrative reset");
+        assertFalse(afterReset.get("accessToken").asText().isBlank());
+
+        ResponseEntity<JsonNode> audit = get("/api/v1/audit-events?limit=5", adminToken);
+        assertEquals(HttpStatus.OK, audit.getStatusCode());
+        JsonNode newest = audit.getBody().get("items").get(0);
+        assertEquals("user.mfa.reset", newest.get("action").asText());
+        assertEquals(targetId, newest.get("entityId").asText());
+    }
+
     private String cookie(ResponseEntity<?> response, String name) {
         List<String> setCookies = response.getHeaders().get(HttpHeaders.SET_COOKIE);
         assertNotNull(setCookies, "expected a Set-Cookie header");

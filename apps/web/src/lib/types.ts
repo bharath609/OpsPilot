@@ -262,6 +262,7 @@ export interface AdminUser {
   displayName: string;
   status: string;
   roles: string[];
+  mfaEnabled: boolean;
 }
 
 export interface TeamView {

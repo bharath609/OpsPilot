@@ -173,8 +173,12 @@ product action; do not treat the manifests as a turnkey production deployment.
 - [x] Daily logical backup CronJob and off-cluster copy/restore instructions
 - [ ] Real secrets from a secret manager, not `secret.example.yaml`
       (`external-secrets.example.yaml` is a template)
-- [ ] Image digest pinned in the committed manifest (the command/script is provided)
-- [ ] PostgreSQL backup restored and point-in-time recovery tested
-- [ ] Alerts routed to a real Alertmanager receiver
-- [ ] Load test executed against a staging copy (`platform/loadtest`)
-- [ ] Rollback rehearsed in staging with `scripts/rollback.ps1`
+- [ ] Image digest pinned in the committed manifest (the command/script is provided; digest pinning
+      and rollback were rehearsed on a local kind cluster, see `docs/rehearsals.md`)
+- [ ] PostgreSQL backup restored and point-in-time recovery tested (logical dump/restore was
+      rehearsed into a disposable database; provider PITR remains untested)
+- [ ] Alerts routed to a real Alertmanager receiver (Prometheus → Alertmanager → local webhook was
+      rehearsed; production credentials and escalation policy are still required)
+- [ ] Load test executed against a staging copy (`platform/loadtest`; a local 20-VU read-path
+      rehearsal passed, but it is not a capacity certification)
+- [ ] Rollback rehearsed in staging with `scripts/rollback.ps1` (rehearsed on local kind only)
