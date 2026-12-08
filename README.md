@@ -230,6 +230,10 @@ All demo users share the password **`Passw0rd!`**. Tenants are selected by slug 
 
 The login page also exposes one-click chips for these accounts.
 
+To publish this deployment from a phone or another network without paying for hosting, see
+[Public demo on a local workstation](docs/public-demo.md). It uses a free, disposable Cloudflare
+quick tunnel and is explicitly not production.
+
 ---
 
 ## Configuration
@@ -486,6 +490,7 @@ receiver, and staging test environment.
 - [API guide](docs/api.md)
 - [Threat model](docs/security/threat-model.md)
 - [Runbook](docs/runbook.md)
+- [Public demo on a local workstation](docs/public-demo.md)
 - ADRs: [modular monolith](docs/adr/0001-modular-monolith.md) ·
   [tenant isolation](docs/adr/0002-shared-schema-tenant-isolation.md) ·
   [transactional outbox](docs/adr/0003-transactional-outbox.md) ·

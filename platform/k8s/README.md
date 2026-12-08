@@ -192,6 +192,11 @@ plain HTTP on localhost and enables demo seeding. The image reference `localhost
 Docker Desktop containerd shortcut, not a remote registry. Use `platform/k8s/opspilot.yaml` with the
 real configuration described above for anything beyond a local workstation.
 
+To share this deployment with a phone or another network at zero cost, run
+`scripts/public-demo.ps1`. It starts a disposable Cloudflare quick tunnel and adds the generated
+origin to `OPSPILOT_ALLOWED_ORIGINS`. See [docs/public-demo.md](../../docs/public-demo.md) for the
+caveats; it is a demo path, not a production ingress.
+
 ## Production checklist
 
 Checked items are provided by the manifests in this directory. Unchecked items need platform or
