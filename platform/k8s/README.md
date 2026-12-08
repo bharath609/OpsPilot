@@ -162,6 +162,7 @@ product action; do not treat the manifests as a turnkey production deployment.
 - [x] Image built and scanned in CI (Trivy, HIGH/CRITICAL)
 - [x] Scheduler lease prevents duplicate outbox relay and SLA evaluator across replicas
 - [x] Optional TOTP MFA for local accounts, with hashed single-use recovery codes
+- [x] Tenant-wide MFA policy with forced enrollment and audited administrator reset
 - [x] Scheduled retention for refresh tokens, idempotency rows, MFA challenges, and published
       outbox rows
 - [x] SLO recording rules and burn-rate alerts in `platform/observability/slo.yml`

@@ -63,14 +63,15 @@ Adopt a production-oriented baseline with these constraints:
 
 ## Future work
 
-- OIDC authorization-code + PKCE, MFA, and step-up authentication.
+- OIDC authorization-code + PKCE, MFA, and step-up authentication. Local TOTP MFA is implemented,
+  including tenant-wide enforcement.
 - Bot protection at the edge and gateway-level rate limiting.
 - Capacity and failover certification against production-sized PostgreSQL.
 - Cross-browser Playwright coverage and accessibility checks.
 
 ## Status update (2026-12)
 
-Optional per-user TOTP MFA is now implemented. The production baseline also gained a `prod` startup
-guard, scheduled data retention, SLO recording/burn-rate rules, and digest-pinning/rollback scripts.
-OIDC/SSO, organisation-wide MFA enforcement, bot protection, and capacity/failover certification
-remain future work.
+Optional per-user TOTP MFA and tenant-wide enforcement are now implemented, with forced enrollment
+and an audited administrator reset. The production baseline also gained a `prod` startup guard,
+scheduled data retention, SLO recording/burn-rate rules, and digest-pinning/rollback scripts.
+OIDC/SSO, bot protection, and capacity/failover certification remain future work.

@@ -12,6 +12,7 @@ import com.opspilot.organization.repo.TenantRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
@@ -54,6 +55,14 @@ public class OrganizationService implements OrganizationApi {
         return tenants.findById(tenantId)
                 .map(this::toView)
                 .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+    }
+
+    @Override
+    public TenantView setMfaRequired(UUID tenantId, boolean requireMfa) {
+        Tenant tenant = tenants.findById(tenantId)
+                .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+        tenant.setRequireMfa(requireMfa, Instant.now());
+        return toView(tenants.save(tenant));
     }
 
     @Override
@@ -115,7 +124,8 @@ public class OrganizationService implements OrganizationApi {
     }
 
     private TenantView toView(Tenant tenant) {
-        return new TenantView(tenant.getId(), tenant.getSlug(), tenant.getName(), tenant.getStatus(), tenant.getPlan());
+        return new TenantView(tenant.getId(), tenant.getSlug(), tenant.getName(), tenant.getStatus(),
+                tenant.getPlan(), tenant.isRequireMfa());
     }
 
     private TeamView toView(Team team) {

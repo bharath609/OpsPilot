@@ -90,13 +90,17 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 - The account may have MFA enabled: the login response returns `mfaRequired` and `mfaToken` instead
   of tokens. Complete `POST /api/v1/auth/mfa/verify` within `OPSPILOT_MFA_CHALLENGE_TTL` (5 minutes
   by default). A challenge is invalidated after five bad codes.
+- If the tenant requires MFA and the account has none, the response returns
+  `mfaEnrollmentRequired` and `mfaToken` instead. Complete `POST /api/v1/auth/mfa/enroll/start` and
+  `POST /api/v1/auth/mfa/enroll/complete` within the same TTL; the user must save the recovery codes
+  returned once.
 - A user who lost the authenticator can spend a recovery code in the same field. If recovery codes
   are also lost, a tenant administrator can clear the second factor from **Administration → Users**
   (MFA column → Reset), or call
   `POST /api/v1/users/{id}/mfa/reset`. The reset is audited as `user.mfa.reset` and revokes that
-  user's refresh tokens. Break-glass SQL remains available but bypasses the audit trail:
-  `update app_user set mfa_enabled = false, mfa_secret = null, mfa_enrolled_at = null where id = '…';`
-  then delete that user's `mfa_recovery_code` and `mfa_challenge` rows.
+  user's refresh tokens. It is the supported break-glass path; direct SQL bypasses the audit trail.
+- If `PUT /api/v1/tenant/mfa-policy` returns `400` when enabling, the calling administrator has not
+  activated MFA on their own account. Enroll at `/security` first, then retry.
 
 ### `409 Conflict` on ticket updates
 - The client sent a stale `If-Match`. Re-read the ticket (`GET /tickets/{id}`) and retry with the

@@ -108,13 +108,15 @@ public class AuthService {
             throw ApiException.unauthorized("Unknown tenant or invalid credentials");
         }
         if (user.isMfaEnabled()) {
-            return LoginResult.mfaRequired(createChallenge(user, now));
+            return LoginResult.mfaRequired(createChallenge(user, now, MfaChallenge.PURPOSE_VERIFY));
+        }
+        if (tenant.requireMfa()) {
+            return LoginResult.mfaEnrollmentRequired(
+                    createChallenge(user, now, MfaChallenge.PURPOSE_ENROLL));
         }
         user.recordSuccessfulLogin(now);
         users.save(user);
-        String refresh = createRefreshToken(user, now);
-        return LoginResult.authenticated(tokenIssuer.issue(toView(user), now),
-                tokenIssuer.accessTokenTtlSeconds(), refresh, toView(user));
+        return authenticated(user, now);
     }
 
     /**
@@ -127,7 +129,7 @@ public class AuthService {
         Instant now = clock.instant();
         MfaChallenge challenge = challenges.findByTokenHash(hash(rawChallengeToken))
                 .orElseThrow(() -> ApiException.unauthorized("Invalid verification challenge"));
-        if (!challenge.isUsable(now)) {
+        if (!MfaChallenge.PURPOSE_VERIFY.equals(challenge.getPurpose()) || !challenge.isUsable(now)) {
             throw ApiException.unauthorized("Verification challenge expired or invalid");
         }
         AppUser user = users.findById(challenge.getUserId())
@@ -158,9 +160,7 @@ public class AuthService {
         challenges.save(challenge);
         user.recordSuccessfulLogin(now);
         users.save(user);
-        String refresh = createRefreshToken(user, now);
-        return LoginResult.authenticated(tokenIssuer.issue(toView(user), now),
-                tokenIssuer.accessTokenTtlSeconds(), refresh, toView(user));
+        return authenticated(user, now);
     }
 
     /**
@@ -187,6 +187,11 @@ public class AuthService {
                     refreshTokens.revokeAllForUser(existing.getUserId(), now);
                     throw ApiException.unauthorized("User is not active");
                 });
+        if (organization.requireTenant(user.getTenantId()).requireMfa() && !user.isMfaEnabled()) {
+            existing.revoke(now);
+            return LoginResult.mfaEnrollmentRequired(
+                    createChallenge(user, now, MfaChallenge.PURPOSE_ENROLL));
+        }
         existing.revoke(now);
         String rotated = createRefreshToken(user, now);
         return LoginResult.authenticated(tokenIssuer.issue(toView(user), now),
@@ -245,6 +250,10 @@ public class AuthService {
         if (!user.isMfaEnabled()) {
             throw ApiException.badRequest("Two-factor authentication is not enabled");
         }
+        if (organization.requireTenant(tenantId).requireMfa()) {
+            throw ApiException.badRequest(
+                    "Your tenant requires two-factor authentication; disable the tenant policy first");
+        }
         Instant now = clock.instant();
         if (!passwordEncoder.matches(password, user.getPasswordHash())) {
             throw ApiException.unauthorized("Invalid credentials");
@@ -258,6 +267,56 @@ public class AuthService {
         users.save(user);
         recoveryCodes.deleteForUser(tenantId, userId);
         refreshTokens.revokeAllForUser(userId, now);
+    }
+
+    /** Starts enrollment for a user who was issued an enrollment challenge. */
+    @Transactional
+    public MfaEnrollment beginRequiredEnrollment(String rawChallengeToken) {
+        Instant now = clock.instant();
+        MfaChallenge challenge = requireChallenge(rawChallengeToken, MfaChallenge.PURPOSE_ENROLL, now);
+        AppUser user = requireActiveUser(challenge);
+        if (user.isMfaEnabled()) {
+            challenge.consume(now);
+            challenges.save(challenge);
+            throw ApiException.badRequest("Two-factor authentication is already enabled");
+        }
+        String secret = totp.generateSecret();
+        user.beginMfaEnrollment(secret, now);
+        users.save(user);
+        return new MfaEnrollment(secret, totp.otpauthUri(mfaIssuer, user.getEmail(), secret));
+    }
+
+    /**
+     * Completes forced enrollment and returns a logged-in session together with
+     * the one-time recovery codes. Invalid codes count against the challenge.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public EnrollmentCompleted completeRequiredEnrollment(String rawChallengeToken, String code) {
+        Instant now = clock.instant();
+        MfaChallenge challenge = requireChallenge(rawChallengeToken, MfaChallenge.PURPOSE_ENROLL, now);
+        AppUser user = requireActiveUser(challenge);
+        if (user.isMfaEnabled()) {
+            challenge.consume(now);
+            challenges.save(challenge);
+            throw ApiException.badRequest("Two-factor authentication is already enabled");
+        }
+        if (user.getMfaSecret() == null) {
+            throw ApiException.badRequest("Start two-factor enrollment first");
+        }
+        if (!totp.verify(user.getMfaSecret(), code, now)) {
+            challenge.recordFailedAttempt(now);
+            challenges.save(challenge);
+            throw ApiException.badRequest("Invalid verification code");
+        }
+        user.enableMfa(now);
+        users.save(user);
+        recoveryCodes.deleteForUser(user.getTenantId(), user.getId());
+        List<String> plaintext = issueRecoveryCodes(user, now);
+        challenge.consume(now);
+        challenges.save(challenge);
+        user.recordSuccessfulLogin(now);
+        users.save(user);
+        return new EnrollmentCompleted(authenticated(user, now), plaintext);
     }
 
     /**
@@ -286,13 +345,40 @@ public class AuthService {
         return new MfaStatus(user.isMfaEnabled(), user.isMfaPending(), user.getMfaEnrolledAt());
     }
 
-    private String createChallenge(AppUser user, Instant now) {
+    private String createChallenge(AppUser user, Instant now, String purpose) {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        challenges.save(new MfaChallenge(user.getTenantId(), user.getId(), hash(raw),
+        challenges.save(new MfaChallenge(user.getTenantId(), user.getId(), hash(raw), purpose,
                 now.plus(mfaChallengeTtl), now));
         return raw;
+    }
+
+    private MfaChallenge requireChallenge(String rawToken, String purpose, Instant now) {
+        MfaChallenge challenge = challenges.findByTokenHash(hash(rawToken))
+                .orElseThrow(() -> ApiException.unauthorized("Invalid enrollment challenge"));
+        if (!purpose.equals(challenge.getPurpose()) || !challenge.isUsable(now)) {
+            throw ApiException.unauthorized("Enrollment challenge expired or invalid");
+        }
+        return challenge;
+    }
+
+    private AppUser requireActiveUser(MfaChallenge challenge) {
+        return users.findById(challenge.getUserId())
+                .filter(candidate -> candidate.getTenantId().equals(challenge.getTenantId()))
+                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
+                .orElseGet(() -> {
+                    challenge.consume(clock.instant());
+                    challenges.save(challenge);
+                    throw ApiException.unauthorized("User is not active");
+                });
+    }
+
+    private LoginResult authenticated(AppUser user, Instant now) {
+        String refresh = createRefreshToken(user, now);
+        IdentityApi.UserView view = toView(user);
+        return LoginResult.authenticated(tokenIssuer.issue(view, now),
+                tokenIssuer.accessTokenTtlSeconds(), refresh, view);
     }
 
     private String createRefreshToken(AppUser user, Instant now) {
@@ -365,15 +451,23 @@ public class AuthService {
     }
 
     public record LoginResult(String accessToken, long expiresInSeconds, String refreshToken,
-                              IdentityApi.UserView user, boolean mfaRequired, String mfaToken) {
+                              IdentityApi.UserView user, boolean mfaRequired,
+                              boolean mfaEnrollmentRequired, String mfaToken) {
         static LoginResult authenticated(String accessToken, long expiresInSeconds, String refreshToken,
                                          IdentityApi.UserView user) {
-            return new LoginResult(accessToken, expiresInSeconds, refreshToken, user, false, null);
+            return new LoginResult(accessToken, expiresInSeconds, refreshToken, user, false, false, null);
         }
 
         static LoginResult mfaRequired(String mfaToken) {
-            return new LoginResult(null, 0, null, null, true, mfaToken);
+            return new LoginResult(null, 0, null, null, true, false, mfaToken);
         }
+
+        static LoginResult mfaEnrollmentRequired(String mfaToken) {
+            return new LoginResult(null, 0, null, null, false, true, mfaToken);
+        }
+    }
+
+    public record EnrollmentCompleted(LoginResult login, List<String> recoveryCodes) {
     }
 
     public record MfaEnrollment(String secret, String otpauthUri) {

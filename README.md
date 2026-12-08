@@ -49,7 +49,10 @@ All of the following are implemented and exercised end to end (HTTP + UI):
   counters for a single node), double-submit CSRF protection on refresh/logout, and refresh-token
   reuse detection that revokes the user's active token family.
 - Optional per-user TOTP two-factor authentication with a short-lived single-use challenge, a
-  `/security` enrollment page, and hashed one-time recovery codes.
+  `/security` enrollment page, hashed one-time recovery codes, and an audited administrator reset.
+- Tenant-wide MFA requirement: an administrator who already uses MFA can require every account to
+  enroll at next sign-in. Users without an authenticator get a short-lived enrollment challenge
+  instead of an access token.
 - Role-based access control (`EMPLOYEE`, `AGENT`, `LEAD`, `APPROVER`, `ADMIN`) with
   fine-grained permissions and `403` on missing permission.
 - User and team administration, team membership, and tenant profile view.
@@ -326,7 +329,7 @@ A stale `If-Match` returns `409 Conflict` as `application/problem+json` with
 mvn -B test
 ```
 
-The suite currently contains **51 tests**, all passing: H2 14, PostgreSQL 15, auth rate-limit 2,
+The suite currently contains **55 tests**: H2 16, PostgreSQL 17, auth rate-limit 2,
 Redis limiter 1, scheduler lease 2, business-calendar 9, ticketing rules 3, TOTP 3, production
 config guard 2. The PostgreSQL and Redis suites require a running Docker-compatible engine;
 Testcontainers automatically skips them when Docker is unavailable.
@@ -338,9 +341,10 @@ Testcontainers automatically skips them when Docker is unavailable.
   origins, and H2; accepts a safe PostgreSQL/HTTPS configuration.
 - `H2ApiIntegrationTest` — full HTTP scenarios on a random port with an isolated in-memory H2
   database: login/me, invalid-credential problem details, lockout, refresh rotation/reuse,
-  MFA enroll → challenge → verify → disable, P1 creation with SLA clock, assign → transition →
-  resolve with `ETag`/`If-Match` and a stale-tag `409`, cross-tenant `404`s, employee ticket
-  scoping, catalogue authorization, security headers, and Prometheus metrics.
+  MFA enroll → challenge → verify → disable, tenant-wide MFA enforcement with forced enrollment,
+  P1 creation with SLA clock, assign → transition → resolve with `ETag`/`If-Match` and a stale-tag
+  `409`, cross-tenant `404`s, employee ticket scoping, catalogue authorization, security headers,
+  and Prometheus metrics.
 - `PostgresApiIntegrationTest` — the same HTTP suite plus Flyway and seed verification against a
   real PostgreSQL 16 container.
 - `LoginRateLimitFilterTest` — fixed-window limits, RFC 9457 `429` responses, and non-auth
@@ -406,6 +410,8 @@ Implemented:
 - Optional TOTP MFA uses a five-minute single-use challenge capped at five attempts. Pending
   secrets only become active after a valid code, and recovery codes are SHA-256 hashes spent on
   first use. Disabling MFA requires the password and a valid factor, and revokes active sessions.
+  A tenant administrator can require MFA for everyone once their own factor is active; users
+  without one enroll at next sign-in.
 - JWT access tokens are short lived (15 minutes by default) and carry tenant and role claims.
 - A `prod` profile fails fast on development secrets, insecure cookies, H2, localhost origins, or
   an enabled demo seed. Refresh tokens, idempotency rows, MFA challenges, and published outbox
@@ -426,9 +432,9 @@ and residual risks.
 
 These are deliberate scope boundaries, not hidden failures:
 
-- **No OIDC/SSO.** Local credentials only, with optional per-user TOTP MFA. Enterprise SSO and
-  organisation-wide MFA enforcement are documented targets; there is no admin reset flow for a
-  user who loses both the authenticator and recovery codes.
+- **No OIDC/SSO.** Local credentials only, with optional per-user TOTP and tenant-wide enforcement.
+  Enterprise SSO, account linking, and step-up authentication are documented targets. The audited
+  admin reset is the supported recovery path when a user loses both authenticator and codes.
 - **No attachments or email ingestion.** Ticket comments are text only.
 - **Outbox relay is in-process.** Events are persisted transactionally and drained by a
   scheduled relay; a real Kafka consumer and dead-letter handling are not included. Delivery is

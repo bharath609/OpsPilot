@@ -54,7 +54,8 @@ public class SecurityConfig {
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/v1/auth/login", "/api/v1/auth/refresh",
                                 "/api/v1/auth/logout", "/api/v1/auth/csrf",
-                                "/api/v1/auth/mfa/verify").permitAll()
+                                "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/enroll/start",
+                                "/api/v1/auth/mfa/enroll/complete").permitAll()
                         .requestMatchers("/api/v1/auth/**").authenticated()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info",
                                 "/actuator/prometheus").permitAll()

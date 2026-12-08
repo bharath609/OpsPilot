@@ -14,7 +14,9 @@ export interface LoginResponse {
   expiresIn?: number;
   user?: User;
   mfaRequired?: boolean;
+  mfaEnrollmentRequired?: boolean;
   mfaToken?: string;
+  recoveryCodes?: string[];
 }
 
 export interface MfaStatus {
@@ -279,4 +281,5 @@ export interface TenantView {
   name: string;
   status: string;
   plan: string;
+  requireMfa: boolean;
 }

@@ -1413,6 +1413,28 @@ code,
   overflow-wrap: anywhere;
 }
 
+.policy-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  border-top: 1px solid var(--border);
+  margin-top: 1rem;
+  padding-top: 1rem;
+}
+
+.policy-row h3 {
+  margin: 0.15rem 0 0.25rem;
+  font-size: 1rem;
+}
+
+.policy-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
 .comment-list {
   list-style: none;
   padding: 0;
@@ -1881,6 +1903,11 @@ code,
 
   .meta-grid.single {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .policy-row {
+    flex-direction: column;
+    align-items: flex-start;
   }
 
   .sla-track {

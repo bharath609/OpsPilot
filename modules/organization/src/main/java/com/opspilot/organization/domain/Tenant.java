@@ -30,6 +30,9 @@ public class Tenant {
     @Column(nullable = false, length = 40)
     private String plan;
 
+    @Column(name = "require_mfa", nullable = false)
+    private boolean requireMfa;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -66,5 +69,14 @@ public class Tenant {
 
     public String getPlan() {
         return plan;
+    }
+
+    public boolean isRequireMfa() {
+        return requireMfa;
+    }
+
+    public void setRequireMfa(boolean requireMfa, Instant now) {
+        this.requireMfa = requireMfa;
+        this.updatedAt = now;
     }
 }

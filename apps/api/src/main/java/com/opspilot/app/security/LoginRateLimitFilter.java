@@ -31,6 +31,8 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     private static final String LOGIN_PATH = "/api/v1/auth/login";
     private static final String REFRESH_PATH = "/api/v1/auth/refresh";
     private static final String MFA_VERIFY_PATH = "/api/v1/auth/mfa/verify";
+    private static final String MFA_ENROLL_START_PATH = "/api/v1/auth/mfa/enroll/start";
+    private static final String MFA_ENROLL_COMPLETE_PATH = "/api/v1/auth/mfa/enroll/complete";
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final ObjectMapper objectMapper;
@@ -65,7 +67,9 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         }
         String path = request.getRequestURI();
         return !LOGIN_PATH.equals(path) && !REFRESH_PATH.equals(path)
-                && !MFA_VERIFY_PATH.equals(path);
+                && !MFA_VERIFY_PATH.equals(path)
+                && !MFA_ENROLL_START_PATH.equals(path)
+                && !MFA_ENROLL_COMPLETE_PATH.equals(path);
     }
 
     @Override
@@ -73,7 +77,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         String endpoint = request.getRequestURI();
         int limit = LOGIN_PATH.equals(endpoint) ? loginLimit
-                : MFA_VERIFY_PATH.equals(endpoint) ? mfaLimit : refreshLimit;
+                : REFRESH_PATH.equals(endpoint) ? refreshLimit : mfaLimit;
         Instant now = clock.instant();
         String key = endpoint + "|" + clientIpResolver.resolve(request);
 

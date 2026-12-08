@@ -33,7 +33,7 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 | Cross-tenant data access | Information disclosure | Tenant from JWT only; tenant-qualified queries; 404 on cross-tenant ids; integration tests | A missed predicate in new code; add RLS/filters |
 | Stolen bearer token | Spoofing | 15-minute TTL; `HttpOnly` refresh cookie; TLS recommended | Token valid until expiry; no denylist |
 | Refresh-token replay | Spoofing | Random 256-bit tokens, hashed at rest, rotated and revoked on use; reuse revokes the user's remaining token family | Replay detection is only as good as the stored hash lookup; alarms are log-based |
-| Credential stuffing | Spoofing | Argon2id, generic error messages, persistent account lockout, per-source login/refresh/MFA rate limits shared through Redis when configured, optional TOTP second factor | Redis outage falls back to per-instance counters; MFA is opt-in per user; add edge bot protection |
+| Credential stuffing | Spoofing | Argon2id, generic error messages, persistent account lockout, per-source login/refresh/MFA rate limits shared through Redis when configured, optional TOTP second factor, tenant-wide enforcement | Redis outage falls back to per-instance counters; enrollment bootstrap still depends on the password; add edge bot protection |
 | Authenticator loss | Availability | Ten single-use, SHA-256-hashed recovery codes per enrollment; disabling MFA needs the password and a valid factor | A user who loses both the authenticator and recovery codes needs an administrator reset |
 | Privilege escalation | Elevation of privilege | Server-side permission checks; roles fixed by seed/admin; ADMIN implicit `*` | Admin compromise is total for the tenant |
 | XSS stealing tokens | Information disclosure | Access token in `sessionStorage`; refresh cookie unreadable by JS; React escapes rendered text | Any XSS can act as the user while the tab is open |
@@ -68,8 +68,8 @@ Browser (untrusted) ──HTTPS──▶ API (trusted) ──JDBC──▶ Datab
 
 ## Out of scope / not implemented
 
-- OIDC/SSO and step-up authentication. MFA is per-user TOTP only; there is no organisation-wide
-  enforcement or administrator reset flow in the UI.
+- OIDC/SSO and step-up authentication. MFA is local TOTP with per-user and tenant-wide policy;
+  there is no external identity provider or account linking.
 - Bot protection, WAF, and general API quotas.
 - Secrets management/vault; the JWT secret is an environment variable with a dev default. The
   `prod` profile refuses to start with that default.

@@ -59,14 +59,42 @@ public class AuthController {
         originGuard.check(httpRequest);
         AuthService.LoginResult result = authService.login(request.tenantSlug(), request.email(),
                 request.password());
-        if (!result.mfaRequired()) {
-            setRefreshCookie(response, result.refreshToken());
-            csrfTokenService.issue(response);
-        } else {
+        if (result.mfaRequired() || result.mfaEnrollmentRequired()) {
             clearRefreshCookie(response);
             csrfTokenService.clear(response);
+        } else {
+            setRefreshCookie(response, result.refreshToken());
+            csrfTokenService.issue(response);
         }
         return ResponseEntity.ok(toResponse(result));
+    }
+
+    /**
+     * Starts forced enrollment for a tenant that requires MFA. The caller holds
+     * only the short-lived enrollment challenge, not an access token.
+     */
+    @PostMapping("/mfa/enroll/start")
+    public EnrollmentStartResponse startRequiredEnrollment(
+            @Valid @RequestBody MfaTokenRequest request, HttpServletRequest httpRequest) {
+        originGuard.check(httpRequest);
+        AuthService.MfaEnrollment enrollment =
+                authService.beginRequiredEnrollment(request.mfaToken());
+        return new EnrollmentStartResponse(enrollment.secret(), enrollment.otpauthUri());
+    }
+
+    /** Completes forced enrollment and signs the user in. */
+    @PostMapping("/mfa/enroll/complete")
+    public ResponseEntity<LoginResponse> completeRequiredEnrollment(
+            @Valid @RequestBody EnrollmentCompleteRequest request,
+            HttpServletRequest httpRequest, HttpServletResponse response) {
+        originGuard.check(httpRequest);
+        AuthService.EnrollmentCompleted completed = authService.completeRequiredEnrollment(
+                request.mfaToken(), request.code());
+        setRefreshCookie(response, completed.login().refreshToken());
+        csrfTokenService.issue(response);
+        LoginResponse body = toResponse(completed.login());
+        return ResponseEntity.ok(new LoginResponse(body.accessToken(), body.expiresIn(),
+                body.user(), false, false, null, completed.recoveryCodes()));
     }
 
     /** Completes the login when the account has a second factor enabled. */
@@ -123,8 +151,13 @@ public class AuthController {
             throw com.opspilot.common.error.ApiException.unauthorized("No refresh token present");
         }
         AuthService.LoginResult result = authService.refresh(refreshToken);
-        setRefreshCookie(response, result.refreshToken());
-        csrfTokenService.issue(response);
+        if (result.mfaRequired() || result.mfaEnrollmentRequired()) {
+            clearRefreshCookie(response);
+            csrfTokenService.clear(response);
+        } else {
+            setRefreshCookie(response, result.refreshToken());
+            csrfTokenService.issue(response);
+        }
         return ResponseEntity.ok(toResponse(result));
     }
 
@@ -152,15 +185,18 @@ public class AuthController {
     }
 
     private LoginResponse toResponse(AuthService.LoginResult result) {
+        if (result.mfaEnrollmentRequired()) {
+            return new LoginResponse(null, 0, null, false, true, result.mfaToken(), null);
+        }
         if (result.mfaRequired()) {
-            return new LoginResponse(null, 0, null, true, result.mfaToken());
+            return new LoginResponse(null, 0, null, true, false, result.mfaToken(), null);
         }
         IdentityApi.UserView user = result.user();
         OrganizationApi.TenantView tenant = organization.requireTenant(user.tenantId());
         return new LoginResponse(result.accessToken(), result.expiresInSeconds(),
                 new UserResponse(user.id(), tenant.id(), tenant.slug(), tenant.name(), user.email(),
                         user.displayName(), user.roles(), Permissions.forRoles(user.roles())),
-                false, null);
+                false, false, null, null);
     }
 
     private void setRefreshCookie(HttpServletResponse response, String token) {
@@ -186,7 +222,17 @@ public class AuthController {
     }
 
     public record LoginResponse(String accessToken, long expiresIn, UserResponse user,
-                                boolean mfaRequired, String mfaToken) {
+                                boolean mfaRequired, boolean mfaEnrollmentRequired, String mfaToken,
+                                List<String> recoveryCodes) {
+    }
+
+    public record EnrollmentStartResponse(String secret, String otpauthUri) {
+    }
+
+    public record MfaTokenRequest(@NotBlank String mfaToken) {
+    }
+
+    public record EnrollmentCompleteRequest(@NotBlank String mfaToken, @NotBlank String code) {
     }
 
     public record CsrfResponse(String token) {

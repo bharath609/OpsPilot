@@ -19,6 +19,8 @@ import java.util.UUID;
 public class MfaChallenge {
 
     public static final int MAX_ATTEMPTS = 5;
+    public static final String PURPOSE_VERIFY = "VERIFY";
+    public static final String PURPOSE_ENROLL = "ENROLL";
 
     @Id
     @GeneratedValue(strategy = GenerationType.UUID)
@@ -42,16 +44,21 @@ public class MfaChallenge {
     @Column(nullable = false)
     private int attempts;
 
+    @Column(nullable = false, length = 20)
+    private String purpose = PURPOSE_VERIFY;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
     protected MfaChallenge() {
     }
 
-    public MfaChallenge(UUID tenantId, UUID userId, String tokenHash, Instant expiresAt, Instant createdAt) {
+    public MfaChallenge(UUID tenantId, UUID userId, String tokenHash, String purpose,
+                        Instant expiresAt, Instant createdAt) {
         this.tenantId = tenantId;
         this.userId = userId;
         this.tokenHash = tokenHash;
+        this.purpose = purpose;
         this.expiresAt = expiresAt;
         this.createdAt = createdAt;
     }
@@ -70,6 +77,10 @@ public class MfaChallenge {
 
     public String getTokenHash() {
         return tokenHash;
+    }
+
+    public String getPurpose() {
+        return purpose;
     }
 
     public Instant getExpiresAt() {

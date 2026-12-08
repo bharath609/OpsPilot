@@ -2,7 +2,9 @@ package com.opspilot.app;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
+import com.opspilot.identity.api.IdentityApi;
 import com.opspilot.identity.mfa.TotpService;
+import com.opspilot.organization.api.OrganizationApi;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.resttestclient.TestRestTemplate;
@@ -17,6 +19,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -42,6 +45,12 @@ abstract class AbstractApiIntegrationTest {
 
     @Autowired
     private TotpService totp;
+
+    @Autowired
+    private OrganizationApi organization;
+
+    @Autowired
+    private IdentityApi identity;
 
     @Test
     void loginReturnsAccessTokenAndProfile() {
@@ -396,6 +405,83 @@ abstract class AbstractApiIntegrationTest {
         assertEquals(targetId, newest.get("entityId").asText());
     }
 
+    @Test
+    void tenantMfaPolicyForcesEnrollmentForAccountsWithoutASecondFactor() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String slug = "policy-" + suffix;
+        String adminEmail = "policy-admin-" + suffix + "@example.test";
+        String employeeEmail = "policy-employee-" + suffix + "@example.test";
+        OrganizationApi.TenantView tenant = organization.createTenant(slug,
+                "MFA Policy " + suffix, "BUSINESS");
+        identity.createUser(tenant.id(), adminEmail, "Policy Admin", PASSWORD, Set.of("ADMIN"));
+        identity.createUser(tenant.id(), employeeEmail, "Policy Employee", PASSWORD, Set.of("EMPLOYEE"));
+
+        String adminToken = login(slug, adminEmail).get("accessToken").asText();
+        ResponseEntity<JsonNode> blocked = put("/api/v1/tenant/mfa-policy", adminToken,
+                Map.of("requireMfa", true));
+        assertEquals(HttpStatus.BAD_REQUEST, blocked.getStatusCode(),
+                "an administrator without MFA must not be able to require it for the tenant");
+
+        ResponseEntity<JsonNode> enrollment = post("/api/v1/auth/mfa/enroll", adminToken, null,
+                Map.of());
+        String adminSecret = enrollment.getBody().get("secret").asText();
+        ResponseEntity<JsonNode> activated = post("/api/v1/auth/mfa/activate", adminToken, null,
+                Map.of("code", totp.generateCode(adminSecret, Instant.now())));
+        assertEquals(HttpStatus.OK, activated.getStatusCode());
+
+        ResponseEntity<JsonNode> policy = put("/api/v1/tenant/mfa-policy", adminToken,
+                Map.of("requireMfa", true));
+        try {
+            assertEquals(HttpStatus.OK, policy.getStatusCode());
+            assertTrue(policy.getBody().get("requireMfa").asBoolean());
+
+            ResponseEntity<JsonNode> blockedDisable = post("/api/v1/auth/mfa/disable",
+                    adminToken, null, Map.of("password", PASSWORD,
+                            "code", totp.generateCode(adminSecret, Instant.now())));
+            assertEquals(HttpStatus.BAD_REQUEST, blockedDisable.getStatusCode(),
+                    "user-level MFA cannot be disabled while the tenant requires it");
+
+            ResponseEntity<JsonNode> forced = post("/api/v1/auth/login", null, null,
+                    Map.of("tenantSlug", slug, "email", employeeEmail, "password", PASSWORD));
+            assertEquals(HttpStatus.OK, forced.getStatusCode());
+            assertTrue(forced.getBody().get("mfaEnrollmentRequired").asBoolean());
+            assertNotNull(forced.getBody().get("mfaToken"));
+            JsonNode earlyToken = forced.getBody().get("accessToken");
+            assertTrue(earlyToken == null || earlyToken.isNull(),
+                    "a tenant policy must not issue tokens before enrollment");
+
+            String enrollmentToken = forced.getBody().get("mfaToken").asText();
+            ResponseEntity<JsonNode> started = post("/api/v1/auth/mfa/enroll/start", null, null,
+                    Map.of("mfaToken", enrollmentToken));
+            assertEquals(HttpStatus.OK, started.getStatusCode());
+            String employeeSecret = started.getBody().get("secret").asText();
+            assertFalse(employeeSecret.isBlank());
+
+            ResponseEntity<JsonNode> completed = post("/api/v1/auth/mfa/enroll/complete", null,
+                    null, Map.of("mfaToken", enrollmentToken,
+                            "code", totp.generateCode(employeeSecret, Instant.now())));
+            assertEquals(HttpStatus.OK, completed.getStatusCode());
+            assertFalse(completed.getBody().get("accessToken").asText().isBlank());
+            assertEquals(10, completed.getBody().get("recoveryCodes").size());
+            assertFalse(completed.getBody().get("mfaEnrollmentRequired").asBoolean());
+            String employeeToken = completed.getBody().get("accessToken").asText();
+            assertEquals(HttpStatus.OK, get("/api/v1/auth/me", employeeToken).getStatusCode());
+
+            ResponseEntity<JsonNode> forbidden = put("/api/v1/tenant/mfa-policy", employeeToken,
+                    Map.of("requireMfa", false));
+            assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode(),
+                    "only tenant administrators may change the MFA policy");
+
+            ResponseEntity<JsonNode> nextLogin = post("/api/v1/auth/login", null, null,
+                    Map.of("tenantSlug", slug, "email", employeeEmail, "password", PASSWORD));
+            assertEquals(HttpStatus.OK, nextLogin.getStatusCode());
+            assertTrue(nextLogin.getBody().get("mfaRequired").asBoolean());
+            assertNotNull(nextLogin.getBody().get("mfaToken"));
+        } finally {
+            put("/api/v1/tenant/mfa-policy", adminToken, Map.of("requireMfa", false));
+        }
+    }
+
     private String cookie(ResponseEntity<?> response, String name) {
         List<String> setCookies = response.getHeaders().get(HttpHeaders.SET_COOKIE);
         assertNotNull(setCookies, "expected a Set-Cookie header");
@@ -447,5 +533,13 @@ abstract class AbstractApiIntegrationTest {
         }
         String payload = json.writeValueAsString(body);
         return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(payload, headers), JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> put(String path, String token, Object body) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(token);
+        String payload = json.writeValueAsString(body);
+        return rest.exchange(path, HttpMethod.PUT, new HttpEntity<>(payload, headers), JsonNode.class);
     }
 }

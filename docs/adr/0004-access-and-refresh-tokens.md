@@ -51,7 +51,9 @@ a future requirement, but the first release uses local credentials.
 
 ## Status update (2026-12)
 
-MFA/TOTP with SHA-256-hashed recovery codes is implemented as an optional per-user second factor.
-The password step for an MFA-enabled account now returns a five-minute single-use challenge instead
-of tokens; the access/refresh cookie design above is unchanged once the challenge is verified.
-OIDC, device binding, step-up authentication, and an access-token denylist remain future work.
+MFA/TOTP with SHA-256-hashed recovery codes is implemented as an optional per-user second factor,
+with tenant-wide enforcement. The password step for an MFA-enabled account now returns a five-minute
+single-use challenge instead of tokens; a tenant that requires MFA issues an enrollment challenge to
+accounts without a factor. The access/refresh cookie design above is unchanged once the challenge is
+verified. OIDC, device binding, step-up authentication, and an access-token denylist remain future
+work.

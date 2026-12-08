@@ -41,7 +41,8 @@ Content-Type: application/json
     "roles": ["AGENT"],
     "permissions": ["ticket:read", "ticket:assign", "…"]
   },
-  "mfaRequired": false
+  "mfaRequired": false,
+  "mfaEnrollmentRequired": false
 }
 ```
 
@@ -50,8 +51,8 @@ The response also sets `opspilot_rt`, an `HttpOnly`, `SameSite=Strict` refresh c
 
 ### MFA
 
-MFA is optional per user and disabled by default. When it is enabled, the password step does not
-issue tokens:
+MFA is optional per user and can be required tenant-wide. When a user has it enabled, the password
+step does not issue tokens:
 
 ```json
 {
@@ -88,7 +89,38 @@ POST /auth/mfa/disable     # { password, code } -> 204; revokes all refresh toke
 
 Add the secret or the `otpauth://` URI to any TOTP authenticator app. Recovery codes are shown only
 once and stored as SHA-256 hashes. Use a longer `code` such as `ABCDE-23456` to spend a recovery
-code.
+code. Disabling MFA requires the password and a valid factor and revokes refresh tokens; it is
+rejected while the tenant policy requires MFA.
+
+### Tenant-wide MFA enforcement
+
+When an administrator enables the tenant policy, accounts without MFA receive an enrollment
+challenge instead of an access token:
+
+```json
+{
+  "expiresIn": 0,
+  "mfaEnrollmentRequired": true,
+  "mfaToken": "Pq8m…"
+}
+```
+
+The enrollment endpoints are public (the caller holds only the short-lived challenge) and are rate
+limited like the other credential endpoints:
+
+```http
+POST /auth/mfa/enroll/start
+{ "mfaToken": "Pq8m…" }
+-> { "secret": "…", "otpauthUri": "otpauth://totp/…" }
+
+POST /auth/mfa/enroll/complete
+{ "mfaToken": "Pq8m…", "code": "123456" }
+-> normal login response plus "recoveryCodes": ["ABCDE-23456", …]
+```
+
+Completion activates the factor, sets the refresh cookie, issues CSRF, and returns the access token.
+The policy is toggled with `PUT /tenant/mfa-policy`; the administrator must already have MFA active
+before enabling it, and disabling user-level MFA is blocked while the policy is on.
 
 ### Refresh and logout
 
@@ -373,10 +405,15 @@ POST /teams                    # team:manage
 GET  /teams/{id}/members
 POST /teams/{id}/members       # team:manage
 GET  /tenant
+PUT  /tenant/mfa-policy        # ADMIN only; { requireMfa: true|false }
 ```
 
 `GET /users` includes `mfaEnabled` so the administration UI can show second-factor state and offer
 the reset action. The reset is recorded in the audit trail as `user.mfa.reset`.
+
+`PUT /tenant/mfa-policy` sets tenant-wide MFA enforcement and is audited as `tenant.mfa_policy`.
+Enabling it requires the calling administrator to have MFA active; otherwise the request returns
+`400`. Users without a factor are forced through enrollment at their next sign-in or refresh.
 
 Create a user:
 

@@ -13,6 +13,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -115,6 +116,28 @@ public class AdminController {
     }
 
     /**
+     * Turns the tenant-wide MFA requirement on or off. An administrator must
+     * already have MFA active before enabling it, otherwise they would lock
+     * themselves out of their own tenant.
+     */
+    @PutMapping("/tenant/mfa-policy")
+    public OrganizationApi.TenantView updateMfaPolicy(@RequestBody MfaPolicyRequest request) {
+        CurrentUser caller = CurrentUserContext.require();
+        if (!caller.isAdmin()) {
+            throw ApiException.forbidden("Only tenant administrators may change the MFA policy");
+        }
+        UUID tenantId = TenantContext.require();
+        if (request.requireMfa() && !authService.mfaStatus(tenantId, caller.id()).enabled()) {
+            throw ApiException.badRequest(
+                    "Enable two-factor authentication on your own account before requiring it for the tenant");
+        }
+        OrganizationApi.TenantView tenant = organization.setMfaRequired(tenantId, request.requireMfa());
+        audit.record("tenant.mfa_policy", "tenant", tenantId,
+                "Tenant MFA requirement set to " + request.requireMfa() + " by " + caller.email());
+        return tenant;
+    }
+
+    /**
      * Clears a user's TOTP secret and recovery codes so a lost authenticator
      * does not lock them out permanently. Tenant admins only; the reset is
      * audited and revokes the target's refresh tokens.
@@ -156,5 +179,8 @@ public class AdminController {
     }
 
     public record MemberRequest(UUID userId) {
+    }
+
+    public record MfaPolicyRequest(boolean requireMfa) {
     }
 }

@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
+import { startRequiredEnrollment } from '../lib/api';
+import type { MfaEnrollment } from '../lib/types';
 import { ErrorBanner } from '../components/ui';
 
 const demoAccounts = [
@@ -13,7 +15,7 @@ const demoAccounts = [
 ];
 
 export function LoginPage() {
-  const { user, login, completeMfa } = useAuth();
+  const { user, login, completeMfa, completeEnrollment } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [tenant, setTenant] = useState('acme');
@@ -21,11 +23,16 @@ export function LoginPage() {
   const [password, setPassword] = useState('Passw0rd!');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [mfaMode, setMfaMode] = useState<'verify' | 'enroll' | null>(null);
   const [mfaToken, setMfaToken] = useState<string | null>(null);
+  const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
+  const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [code, setCode] = useState('');
   const [verifying, setVerifying] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [finishingEnrollment, setFinishingEnrollment] = useState(false);
 
-  if (user) {
+  if (user && !recoveryCodes && !finishingEnrollment) {
     const from = (location.state as { from?: string } | null)?.from ?? '/';
     return <Navigate to={from} replace />;
   }
@@ -37,7 +44,15 @@ export function LoginPage() {
     try {
       const outcome = await login(tenant.trim(), email.trim(), password);
       if ('mfaRequired' in outcome) {
+        setMfaMode('verify');
         setMfaToken(outcome.mfaToken);
+        setCode('');
+        return;
+      }
+      if ('mfaEnrollmentRequired' in outcome) {
+        setMfaMode('enroll');
+        setMfaToken(outcome.mfaToken);
+        setEnrollment(null);
         setCode('');
         return;
       }
@@ -47,6 +62,23 @@ export function LoginPage() {
       setError(ex instanceof Error ? ex.message : 'Unable to sign in');
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function beginEnrollment() {
+    if (!mfaToken) {
+      return;
+    }
+    setError(null);
+    setPreparing(true);
+    try {
+      const { data } = await startRequiredEnrollment(mfaToken);
+      setEnrollment(data);
+      setCode('');
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to start authenticator setup');
+    } finally {
+      setPreparing(false);
     }
   }
 
@@ -66,6 +98,42 @@ export function LoginPage() {
     } finally {
       setVerifying(false);
     }
+  }
+
+  async function submitEnrollment(event: React.FormEvent) {
+    event.preventDefault();
+    if (!mfaToken) {
+      return;
+    }
+    setError(null);
+    setVerifying(true);
+    setFinishingEnrollment(true);
+    try {
+      const codes = await completeEnrollment(mfaToken, code.trim());
+      setRecoveryCodes(codes);
+      setEnrollment(null);
+      setMfaMode(null);
+      setMfaToken(null);
+      setCode('');
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to complete authenticator setup');
+    } finally {
+      setVerifying(false);
+      setFinishingEnrollment(false);
+    }
+  }
+
+  function resetChallenge() {
+    setMfaMode(null);
+    setMfaToken(null);
+    setEnrollment(null);
+    setCode('');
+    setError(null);
+  }
+
+  function finishEnrollment() {
+    const from = (location.state as { from?: string } | null)?.from ?? '/';
+    navigate(from, { replace: true });
   }
 
   return (
@@ -100,7 +168,22 @@ export function LoginPage() {
           <h2>Welcome back</h2>
           <p className="muted">Use a demo account to explore the workspace.</p>
           {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
-          {mfaToken ? (
+          {recoveryCodes ? (
+            <div className="form-stack">
+              <p className="muted">
+                Your organisation requires two-factor authentication. Setup is complete —
+                store these single-use recovery codes somewhere safe. They will not be shown again.
+              </p>
+              <div className="recovery-grid">
+                {recoveryCodes.map((recoveryCode) => (
+                  <code key={recoveryCode}>{recoveryCode}</code>
+                ))}
+              </div>
+              <button type="button" className="primary-button full" onClick={finishEnrollment}>
+                Continue to workspace
+              </button>
+            </div>
+          ) : mfaMode === 'verify' ? (
             <form onSubmit={submitMfa} className="form-stack">
               <p className="muted">
                 Enter the six-digit code from your authenticator app, or a recovery code.
@@ -113,11 +196,52 @@ export function LoginPage() {
               <button type="submit" className="primary-button full" disabled={verifying}>
                 {verifying ? 'Verifying…' : 'Verify and sign in'}
               </button>
-              <button type="button" className="ghost-button full"
-                onClick={() => { setMfaToken(null); setCode(''); setError(null); }}>
+              <button type="button" className="ghost-button full" onClick={resetChallenge}>
                 Back
               </button>
             </form>
+          ) : mfaMode === 'enroll' ? (
+            enrollment ? (
+              <form onSubmit={submitEnrollment} className="form-stack">
+                <p className="muted">
+                  Add this account to an authenticator app, then confirm with the six-digit code
+                  it produces.
+                </p>
+                <label className="field">
+                  <span className="field-label">Secret</span>
+                  <code className="secret-block">{enrollment.secret}</code>
+                </label>
+                <label className="field">
+                  <span className="field-label">Authenticator URI</span>
+                  <code className="secret-block">{enrollment.otpauthUri}</code>
+                </label>
+                <label className="field">
+                  <span className="field-label">Six-digit code</span>
+                  <input value={code} onChange={(event) => setCode(event.target.value)}
+                    inputMode="numeric" autoComplete="one-time-code" autoFocus required />
+                </label>
+                <button type="submit" className="primary-button full" disabled={verifying}>
+                  {verifying ? 'Activating…' : 'Activate and sign in'}
+                </button>
+                <button type="button" className="ghost-button full" onClick={resetChallenge}>
+                  Back
+                </button>
+              </form>
+            ) : (
+              <div className="form-stack">
+                <p className="muted">
+                  Your organisation requires two-factor authentication for every account.
+                  Set up an authenticator app to continue.
+                </p>
+                <button type="button" className="primary-button full"
+                  onClick={beginEnrollment} disabled={preparing}>
+                  {preparing ? 'Preparing…' : 'Set up authenticator'}
+                </button>
+                <button type="button" className="ghost-button full" onClick={resetChallenge}>
+                  Back
+                </button>
+              </div>
+            )
           ) : (
             <form onSubmit={submit} className="form-stack">
               <label className="field">
@@ -141,25 +265,25 @@ export function LoginPage() {
             </form>
           )}
 
-          <div className="demo-accounts">
-            <p className="eyebrow">Demo accounts · password Passw0rd!</p>
-            <div className="demo-grid">
-              {demoAccounts.map((account) => (
-                <button key={account.email} type="button" className="demo-chip"
-                  onClick={() => {
-                    setTenant(account.tenant ?? 'acme');
-                    setEmail(account.email);
-                    setPassword('Passw0rd!');
-                    setMfaToken(null);
-                    setCode('');
-                    setError(null);
-                  }}>
-                  <strong>{account.label}</strong>
-                  <span>{account.email}</span>
-                </button>
-              ))}
+          {!mfaMode && !recoveryCodes && (
+            <div className="demo-accounts">
+              <p className="eyebrow">Demo accounts · password Passw0rd!</p>
+              <div className="demo-grid">
+                {demoAccounts.map((account) => (
+                  <button key={account.email} type="button" className="demo-chip"
+                    onClick={() => {
+                      setTenant(account.tenant ?? 'acme');
+                      setEmail(account.email);
+                      setPassword('Passw0rd!');
+                      resetChallenge();
+                    }}>
+                    <strong>{account.label}</strong>
+                    <span>{account.email}</span>
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       </section>
     </div>

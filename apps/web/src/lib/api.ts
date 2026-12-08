@@ -158,13 +158,17 @@ export function apiDelete<T>(path: string): Promise<ApiResult<T>> {
 
 export type LoginOutcome =
   | { user: User }
-  | { mfaRequired: true; mfaToken: string };
+  | { mfaRequired: true; mfaToken: string }
+  | { mfaEnrollmentRequired: true; mfaToken: string };
 
 export async function loginRequest(tenantSlug: string, email: string, password: string): Promise<LoginOutcome> {
   const result = await send<LoginResponse>('/auth/login', {
     method: 'POST',
     body: { tenantSlug, email, password },
   }, false);
+  if (result.data.mfaEnrollmentRequired && result.data.mfaToken) {
+    return { mfaEnrollmentRequired: true, mfaToken: result.data.mfaToken };
+  }
   if (result.data.mfaRequired && result.data.mfaToken) {
     return { mfaRequired: true, mfaToken: result.data.mfaToken };
   }
@@ -174,6 +178,29 @@ export async function loginRequest(tenantSlug: string, email: string, password: 
   setAccessToken(result.data.accessToken);
   localStorage.setItem(SESSION_HINT, '1');
   return { user: result.data.user };
+}
+
+export function startRequiredEnrollment(mfaToken: string): Promise<ApiResult<MfaEnrollment>> {
+  return send<MfaEnrollment>('/auth/mfa/enroll/start', {
+    method: 'POST',
+    body: { mfaToken },
+  }, false);
+}
+
+export async function completeRequiredEnrollment(
+  mfaToken: string,
+  code: string,
+): Promise<{ user: User; recoveryCodes: string[] }> {
+  const result = await send<LoginResponse>('/auth/mfa/enroll/complete', {
+    method: 'POST',
+    body: { mfaToken, code },
+  }, false);
+  if (!result.data.accessToken || !result.data.user) {
+    throw new ApiError(500, 'invalid_login_response', 'The server did not return a session');
+  }
+  setAccessToken(result.data.accessToken);
+  localStorage.setItem(SESSION_HINT, '1');
+  return { user: result.data.user, recoveryCodes: result.data.recoveryCodes ?? [] };
 }
 
 export async function verifyMfa(mfaToken: string, code: string): Promise<User> {

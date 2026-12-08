@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiGet, apiPost, can } from '../lib/api';
+import { apiGet, apiPost, apiPut, can, getMfaStatus } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDay } from '../lib/format';
-import type { AdminUser, TeamView, TenantView } from '../lib/types';
+import type { AdminUser, MfaStatus, TeamView, TenantView } from '../lib/types';
 import {
   Avatar, Card, EmptyState, ErrorBanner, Field, LoadingBlock, Modal, PageHeader,
   StatCard, StatusBadge,
@@ -18,6 +18,8 @@ export function AdminPage() {
   const [users, setUsers] = useState<AdminUser[] | null>(null);
   const [teams, setTeams] = useState<TeamView[]>([]);
   const [tenant, setTenant] = useState<TenantView | null>(null);
+  const [mfaStatus, setMfaStatus] = useState<MfaStatus | null>(null);
+  const [savingPolicy, setSavingPolicy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [userOpen, setUserOpen] = useState(false);
@@ -47,11 +49,13 @@ export function AdminPage() {
       apiGet<AdminUser[]>('/users').then((result) => result.data),
       apiGet<TeamView[]>('/teams').then((result) => result.data),
       apiGet<TenantView>('/tenant').then((result) => result.data),
-    ]).then(([userList, teamList, tenantView]) => {
+      getMfaStatus().then((result) => result.data),
+    ]).then(([userList, teamList, tenantView, status]) => {
       if (!cancelled) {
         setUsers(userList);
         setTeams(teamList);
         setTenant(tenantView);
+        setMfaStatus(status);
       }
     }).catch((ex) => {
       if (!cancelled) {
@@ -174,15 +178,37 @@ export function AdminPage() {
     }
   }
 
-  if (error) {
-    return <ErrorBanner message={error} />;
+  async function updateMfaPolicy(requireMfa: boolean) {
+    if (!tenant) {
+      return;
+    }
+    const confirmed = window.confirm(requireMfa
+      ? 'Require every account in this tenant to use an authenticator app? Users without MFA will set it up at their next sign-in.'
+      : 'Stop requiring two-factor authentication for this tenant? User-level MFA settings stay unchanged.');
+    if (!confirmed) {
+      return;
+    }
+    setSavingPolicy(true);
+    setError(null);
+    try {
+      const { data } = await apiPut<TenantView>('/tenant/mfa-policy', { requireMfa });
+      setTenant(data);
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to update the MFA policy');
+    } finally {
+      setSavingPolicy(false);
+    }
   }
+
   if (!users) {
-    return <LoadingBlock label="Loading administration…" />;
+    return error
+      ? <ErrorBanner message={error} onDismiss={() => setError(null)} />
+      : <LoadingBlock label="Loading administration…" />;
   }
 
   return (
     <div className="stack">
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
       <PageHeader
         eyebrow="Tenant configuration"
         title="Administration"
@@ -324,6 +350,37 @@ export function AdminPage() {
             <div><span>Teams</span><strong>{teams.length}</strong></div>
             <div><span>Today</span><strong>{formatDay(new Date().toISOString())}</strong></div>
           </div>
+          <div className="policy-row">
+            <div>
+              <p className="eyebrow">Second factor</p>
+              <h3>Require two-factor authentication</h3>
+              <p className="muted small">
+                Every account must use an authenticator app. Users without one enroll at their
+                next sign-in; existing sessions end at token refresh.
+              </p>
+            </div>
+            <div className="policy-actions">
+              <span className={`badge ${tenant.requireMfa ? 'badge-success' : 'badge-neutral'}`}>
+                {tenant.requireMfa ? 'Required' : 'Not required'}
+              </span>
+              {isAdmin && (
+                <button type="button"
+                  className={tenant.requireMfa ? 'ghost-button compact' : 'secondary-button compact'}
+                  disabled={savingPolicy || (!tenant.requireMfa && !mfaStatus?.enabled)}
+                  title={!tenant.requireMfa && !mfaStatus?.enabled
+                    ? 'Enable MFA on your own account first' : undefined}
+                  onClick={() => updateMfaPolicy(!tenant.requireMfa)}>
+                  {savingPolicy ? 'Saving…' : tenant.requireMfa ? 'Stop requiring' : 'Require MFA'}
+                </button>
+              )}
+            </div>
+          </div>
+          {isAdmin && !tenant.requireMfa && !mfaStatus?.enabled && (
+            <p className="muted small">
+              Enable MFA on your own account before requiring it for the tenant, so you do not
+              lock yourself out.
+            </p>
+          )}
           <p className="muted small">
             Every query is constrained by the tenant id embedded in your signed access token.
             Cross-tenant identifiers return 404 rather than leaking existence.

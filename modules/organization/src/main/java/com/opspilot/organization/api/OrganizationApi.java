@@ -15,6 +15,8 @@ public interface OrganizationApi {
 
     TenantView requireTenant(UUID tenantId);
 
+    TenantView setMfaRequired(UUID tenantId, boolean requireMfa);
+
     List<TeamView> listTeams(UUID tenantId);
 
     List<TeamView> teamsForUser(UUID tenantId, UUID userId);
@@ -31,7 +33,8 @@ public interface OrganizationApi {
 
     UUID createDepartment(UUID tenantId, String name);
 
-    record TenantView(UUID id, String slug, String name, String status, String plan) {
+    record TenantView(UUID id, String slug, String name, String status, String plan,
+                      boolean requireMfa) {
     }
 
     record TeamView(UUID id, UUID tenantId, String name, UUID leadId, int memberCount) {
