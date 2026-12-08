@@ -149,6 +149,49 @@ The `prod` ConfigMap does not set `OTEL_EXPORTER_OTLP_ENDPOINT`. Tracing is opt-
 `tracing` profile and a collector endpoint only when the collector backend is deployed and
 retained. Leaving the variable out avoids exporting to a collector that does not exist.
 
+## Local Docker Desktop Kubernetes (local-only)
+
+You can run the production-shaped workload on a workstation's Docker Desktop Kubernetes without
+cloud credentials. This is a real Kubernetes deployment, but it is not internet-facing and does not
+replace the production checklist below.
+
+1. Enable Kubernetes in Docker Desktop (**Settings → Kubernetes**) and wait for the `docker-desktop`
+   context.
+2. Build the image into the Docker Desktop image store:
+
+   ```bash
+   docker build -f platform/docker/Dockerfile -t localhost:5001/opspilot-api:dev .
+   ```
+
+3. Start a disposable PostgreSQL 16 reachable at `host.docker.internal:55433`:
+
+   ```bash
+   docker run -d --name opspilot-local-db \
+     -e POSTGRES_DB=opspilot -e POSTGRES_USER=opspilot \
+     -e POSTGRES_PASSWORD='<local-password>' \
+     -p 55433:5432 postgres:16-alpine
+   ```
+
+4. Create the namespace and secret, then apply the overlay and Redis:
+
+   ```bash
+   kubectl create namespace opspilot
+   kubectl -n opspilot create secret generic opspilot-secrets \
+     --from-literal=OPSPILOT_DB_PASSWORD='<local-password>' \
+     --from-literal=OPSPILOT_REDIS_PASSWORD='<local-redis-password>' \
+     --from-literal=OPSPILOT_JWT_SECRET='<at-least-32-random-bytes>'
+   kubectl apply -f platform/k8s/docker-desktop.yaml
+   kubectl apply -f platform/k8s/redis.yaml
+   kubectl -n opspilot rollout status deploy/opspilot-api
+   ```
+
+5. Open `http://localhost`. Docker Desktop maps the `LoadBalancer` service to the host.
+
+`platform/k8s/docker-desktop.yaml` runs the `postgres,json` profiles rather than `prod`: it serves
+plain HTTP on localhost and enables demo seeding. The image reference `localhost:5001/...` is a
+Docker Desktop containerd shortcut, not a remote registry. Use `platform/k8s/opspilot.yaml` with the
+real configuration described above for anything beyond a local workstation.
+
 ## Production checklist
 
 Checked items are provided by the manifests in this directory. Unchecked items need platform or

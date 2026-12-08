@@ -1,0 +1,172 @@
+﻿# Local Docker Desktop Kubernetes overlay for OpsPilot.
+# Production-shaped, but uses the disposable host PostgreSQL and in-cluster Redis,
+# with plain HTTP on a local LoadBalancer so it is usable from this machine.
+# Not an internet-facing deployment.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: opspilot
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: opspilot-config
+  namespace: opspilot
+data:
+  SPRING_PROFILES_ACTIVE: "postgres,json"
+  OPSPILOT_DB_URL: "jdbc:postgresql://host.docker.internal:55433/opspilot"
+  OPSPILOT_DB_HOST: "host.docker.internal"
+  OPSPILOT_DB_PORT: "55433"
+  OPSPILOT_DB_NAME: "opspilot"
+  OPSPILOT_DB_USER: "opspilot"
+  OPSPILOT_DB_DRIVER: "org.postgresql.Driver"
+  OPSPILOT_DB_POOL_SIZE: "10"
+  OPSPILOT_DB_MIN_IDLE: "2"
+  OPSPILOT_REDIS_HOST: "opspilot-redis"
+  OPSPILOT_REDIS_PORT: "6379"
+  OPSPILOT_RATE_LIMIT_STORE: "redis"
+  OPSPILOT_REDIS_HEALTH: "true"
+  OPSPILOT_ALLOWED_ORIGINS: "http://localhost"
+  OPSPILOT_COOKIE_SECURE: "false"
+  OPSPILOT_TRUST_FORWARDED_HEADERS: "false"
+  OPSPILOT_SEED: "true"
+  OPSPILOT_KAFKA_ENABLED: "false"
+  OPSPILOT_JWT_ISSUER: "opspilot"
+  OPSPILOT_MFA_ISSUER: "OpsPilot"
+  OPSPILOT_MFA_RATE_LIMIT: "10"
+  OPSPILOT_OPENAPI_ENABLED: "false"
+  OPSPILOT_SWAGGER_UI_ENABLED: "false"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: opspilot-api
+  namespace: opspilot
+  labels:
+    app.kubernetes.io/name: opspilot
+    app.kubernetes.io/component: api
+spec:
+  replicas: 2
+  revisionHistoryLimit: 5
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opspilot
+      app.kubernetes.io/component: api
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opspilot
+        app.kubernetes.io/component: api
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      terminationGracePeriodSeconds: 30
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: opspilot
+              app.kubernetes.io/component: api
+      containers:
+        - name: api
+          image: localhost:5001/opspilot-api:dev
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: 8080
+          envFrom:
+            - configMapRef:
+                name: opspilot-config
+            - secretRef:
+                name: opspilot-secrets
+          env:
+            - name: JAVA_TOOL_OPTIONS
+              value: "-XX:MaxRAMPercentage=70 -XX:+ExitOnOutOfMemoryError"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 5
+            failureThreshold: 36
+          readinessProbe:
+            httpGet:
+              path: /actuator/health/readiness
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /actuator/health/liveness
+              port: http
+            periodSeconds: 20
+            failureThreshold: 3
+          lifecycle:
+            preStop:
+              exec:
+                command: ["sh", "-c", "sleep 8"]
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: "1"
+              memory: 1Gi
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: opspilot-api
+  namespace: opspilot
+  labels:
+    app.kubernetes.io/name: opspilot
+    app.kubernetes.io/component: api
+spec:
+  type: LoadBalancer
+  selector:
+    app.kubernetes.io/name: opspilot
+    app.kubernetes.io/component: api
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: opspilot-api
+  namespace: opspilot
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opspilot
+      app.kubernetes.io/component: api
+

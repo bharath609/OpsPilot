@@ -7,7 +7,9 @@ manager, IdP, WAF, or real alert receiver was provisioned.
 
 Environment: Windows 11, Docker Desktop, kind v1.32.2 (single control-plane node), local registry on
 `localhost:5001`, disposable PostgreSQL 16 on host port `55433`, Redis 7 on port `6380`. The final
-local deployment used the same PostgreSQL/Redis containers with the packaged jar and embedded SPA.
+local deployment used the same PostgreSQL/Redis containers with the packaged jar and embedded SPA. A
+later run used Docker Desktop's built-in Kubernetes v1.36.1 with the same disposable PostgreSQL and
+an in-cluster Redis, exposed on `http://localhost` through a LoadBalancer service.
 
 ## Results
 
@@ -16,6 +18,7 @@ local deployment used the same PostgreSQL/Redis containers with the packaged jar
 | Production preflight | Passed with a correct production environment; exited 1 for H2, a development JWT secret, insecure cookies, seed data, localhost origins, and an invalid pool size. |
 | PostgreSQL logical backup/restore | `pg_dump -Fc` using the CronJob command, restored into `opspilot_restore`. Row counts matched for tenant, user, ticket, comment, audit, outbox, Flyway, role, and user-role tables. The API booted against the restored database and served 12 tickets. |
 | Kubernetes rollout | Two API pods became ready in kind from the current jar. In-cluster health/readiness were `UP`, login and the ticket list worked, the SPA returned 200, `/actuator/prometheus` returned 200, `/v3/api-docs` returned 404, and the database was at Flyway v5 including the tenant MFA policy migration. |
+| Docker Desktop Kubernetes deployment | Enabled Docker Desktop's built-in Kubernetes (v1.36.1) and applied `platform/k8s/docker-desktop.yaml`: 2/2 replicas ready against the disposable PostgreSQL and in-cluster Redis, Flyway v5 validated. The LoadBalancer exposed the app on `http://localhost`; health, SPA, login, tickets, Prometheus metrics, and the OpenAPI 404 check passed. The Playwright smoke suite and the full tenant-wide MFA flow passed against this deployment. |
 | Digest pinning | Pushed to the local registry, resolved digest `sha256:c09a7ee5cc2062cd35744302088c22cf8b2dd11eadd9e1835a7288ba78fc4170`, pinned the deployment, and rolled out 2/2 healthy pods. `scripts/pin-image.ps1` completed with exit 0. |
 | Rollback | Deployed a deliberately broken image tag, then ran `scripts/rollback.ps1`. The previous digest-pinned revision was restored, 2/2 pods became ready, and health plus login still passed. |
 | Alert routing | `promtool` accepted 10 alert rules and 7 SLO rules; `amtool` accepted the Alertmanager config. Prometheus evaluated a rehearsal alert, forwarded it to Alertmanager, and Alertmanager delivered firing payloads to a local webhook receiver. |
