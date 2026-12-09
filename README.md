@@ -231,8 +231,9 @@ All demo users share the password **`Passw0rd!`**. Tenants are selected by slug 
 The login page also exposes one-click chips for these accounts.
 
 To publish this deployment from a phone or another network without paying for hosting, see
-[Public demo on a local workstation](docs/public-demo.md). It uses a free, disposable Cloudflare
-quick tunnel and is explicitly not production.
+[Public demo on a local workstation](docs/public-demo.md). It uses a free Tailscale Funnel for a
+stable `https://….ts.net` URL, with a disposable Cloudflare quick tunnel as a fallback. Both are
+demo paths, not production.
 
 ---
 
