@@ -1,0 +1,1877 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>OpsPilot — Project Report</title>
+<style>
+:root { color-scheme: light; }
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, Arial, sans-serif;
+  font-size: 10.5pt;
+  line-height: 1.48;
+  color: #1d2733;
+}
+.cover {
+  min-height: 240mm;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  page-break-after: always;
+}
+.cover h1 {
+  font-size: 34pt;
+  line-height: 1.1;
+  margin: 0 0 10mm 0;
+  color: #0b3a5b;
+  letter-spacing: -0.5pt;
+}
+.cover p { font-size: 12pt; color: #34495e; margin: 0 0 4mm 0; max-width: 150mm; }
+.cover p:last-child { font-size: 10pt; color: #6b7a88; margin-top: 8mm; }
+.cover::after {
+  content: "";
+  display: block;
+  width: 48mm;
+  height: 2.5mm;
+  background: #0b6e99;
+  margin-top: 12mm;
+}
+.toc {
+  page-break-after: always;
+  font-size: 10pt;
+}
+.toc h2 { font-size: 20pt; margin: 0 0 6mm 0; color: #0b3a5b; }
+.toc ul { list-style: none; padding-left: 0; margin: 0; }
+.toc ul ul { padding-left: 6mm; }
+.toc li { margin: 1.6mm 0; }
+.toc a { color: #1d2733; text-decoration: none; }
+.toc > ul > li > a { font-weight: 600; }
+h2 {
+  font-size: 19pt;
+  color: #0b3a5b;
+  margin: 8mm 0 4mm 0;
+  padding-bottom: 2mm;
+  border-bottom: 0.6pt solid #c9d6df;
+  break-after: avoid;
+}
+h3 { font-size: 13.5pt; color: #0b5d82; margin: 7mm 0 2.5mm 0; break-after: avoid; }
+h4 { font-size: 11.5pt; color: #1d2733; margin: 5mm 0 2mm 0; break-after: avoid; }
+p { margin: 0 0 3mm 0; }
+ul, ol { margin: 0 0 3mm 0; padding-left: 6mm; }
+li { margin: 1.2mm 0; }
+strong { color: #102a3c; }
+a { color: #0b5d82; text-decoration: none; }
+hr { border: none; border-top: 0.6pt solid #d7e0e7; margin: 6mm 0; }
+blockquote {
+  margin: 4mm 0;
+  padding: 3mm 4mm;
+  border-left: 3pt solid #0b6e99;
+  background: #f3f8fb;
+  color: #34495e;
+}
+code {
+  font-family: "Cascadia Mono", Consolas, "Courier New", monospace;
+  font-size: 8.6pt;
+  background: #f2f5f7;
+  border: 0.5pt solid #dde5ea;
+  border-radius: 2pt;
+  padding: 0.4mm 1.2mm;
+}
+pre {
+  background: #f5f8fa;
+  border: 0.5pt solid #dde5ea;
+  border-radius: 3pt;
+  padding: 3mm 4mm;
+  overflow: hidden;
+  break-inside: avoid;
+}
+pre code { background: transparent; border: none; padding: 0; font-size: 8.4pt; line-height: 1.35; }
+table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 3mm 0 5mm 0;
+  font-size: 9pt;
+  break-inside: auto;
+}
+thead { display: table-header-group; }
+th, td { border: 0.5pt solid #c9d6df; padding: 1.7mm 2.2mm; vertical-align: top; text-align: left; }
+th { background: #eaf2f7; color: #0b3a5b; font-weight: 600; }
+tr { break-inside: avoid; }
+</style>
+</head>
+<body>
+<section class="cover"><h1>OpsPilot — Project Report</h1>
+<p><strong>A tenant-aware enterprise IT service management platform built as a modular monolith</strong></p>
+<p>Status as of <strong>9 December 2026</strong> · commit <code>69c6716</code> · local Kubernetes deployment and public demo running</p></section>
+<section class="toc"><h2>Contents</h2><div class="toc">
+<ul>
+<li><a href="#executive-summary">Executive summary</a></li>
+<li><a href="#1-project-at-a-glance">1. Project at a glance</a></li>
+<li><a href="#2-the-problem-opspilot-solves">2. The problem OpsPilot solves</a></li>
+<li><a href="#3-what-the-product-does">3. What the product does</a></li>
+<li><a href="#4-architecture">4. Architecture</a></li>
+<li><a href="#5-technology-stack-in-detail">5. Technology stack in detail</a></li>
+<li><a href="#6-security-engineering">6. Security engineering</a></li>
+<li><a href="#7-reliability-operations-and-delivery">7. Reliability, operations, and delivery</a></li>
+<li><a href="#8-what-makes-opspilot-special">8. What makes OpsPilot special</a></li>
+<li><a href="#9-how-opspilot-is-useful-to-users">9. How OpsPilot is useful to users</a></li>
+<li><a href="#10-current-deployment-and-access">10. Current deployment and access</a></li>
+<li><a href="#11-limitations-and-production-gaps">11. Limitations and production gaps</a></li>
+<li><a href="#12-roadmap">12. Roadmap</a></li>
+<li><a href="#13-conclusion">13. Conclusion</a></li>
+<li><a href="#appendix-a-representative-api-surface">Appendix A — Representative API surface</a></li>
+<li><a href="#appendix-b-data-model-tables">Appendix B — Data model tables</a></li>
+<li><a href="#appendix-c-glossary">Appendix C — Glossary</a></li>
+<li><a href="#appendix-d-evidence-and-useful-commands">Appendix D — Evidence and useful commands</a></li>
+<li><a href="#appendix-e-repository-map">Appendix E — Repository map</a></li>
+</ul>
+</div>
+</section>
+<main><h2 id="executive-summary">Executive summary</h2>
+<p>OpsPilot is a self-hostable IT service management (ITSM) platform for organisations that need a
+single system of record for incidents, service requests, approvals, SLAs, assets, changes, and
+knowledge. It is built as a <strong>modular monolith</strong>: one deployable Spring Boot artifact with nine
+business modules, a React single-page application embedded in the same jar, and explicit published
+interfaces between modules.</p>
+<p>The project is unusual less because it has tickets and dashboards — many tools do — and more because
+of the engineering discipline around those features:</p>
+<ul>
+<li><strong>Tenant isolation is an architectural invariant</strong>, not a UI filter. The tenant is taken from the
+  verified JWT, never from request JSON; cross-tenant identifiers return <code>404</code>.</li>
+<li><strong>Security is implemented in depth</strong>: Argon2id passwords, short-lived JWTs, rotating refresh
+  tokens with reuse detection, CSRF protection, persistent lockout, Redis-shared rate limits,
+  optional TOTP MFA, tenant-wide MFA enforcement, and an audited administrator reset.</li>
+<li><strong>Correctness under concurrency and failure is designed in</strong>: optimistic locking, idempotency
+  keys, a transactional outbox, and a database lease that prevents duplicate schedulers.</li>
+<li><strong>The audit trail is tamper-evident</strong>: append-only events linked by SHA-256 hashes.</li>
+<li><strong>The deployment is production-shaped</strong>: hardened Kubernetes manifests, probes, HPA, PDB,
+  NetworkPolicy, ServiceMonitor, backup CronJob, preflight checks, digest pinning, rollback
+  procedures, Prometheus/Grafana/Alertmanager assets, and CI that runs real PostgreSQL and Redis
+  tests.</li>
+<li><strong>It runs for $0</strong>: a single jar locally, or two API replicas on Docker Desktop Kubernetes, with
+  a free Tailscale Funnel for a stable public demo URL.</li>
+</ul>
+<p>The current public deployment is a <strong>demo</strong>, not a production service. There is no cloud
+infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, OIDC
+provider, or on-call routing. Those gaps are documented rather than hidden.</p>
+<p><strong>One-line positioning:</strong> OpsPilot is a credible, self-hostable ITSM core and reference
+architecture for teams that value control, auditability, and low operating cost — not a
+feature-for-feature replacement for ServiceNow or Jira Service Management at enterprise scale.</p>
+<hr />
+<h2 id="1-project-at-a-glance">1. Project at a glance</h2>
+<table>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>Detail</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Product</td>
+<td>OpsPilot</td>
+</tr>
+<tr>
+<td>Category</td>
+<td>Multi-tenant IT service management (ITSM)</td>
+</tr>
+<tr>
+<td>Architecture</td>
+<td>Modular monolith, single deployable jar with embedded SPA</td>
+</tr>
+<tr>
+<td>Backend</td>
+<td>Java 21, Spring Boot 4.2.0, Spring Framework 7, Spring Security 7, Spring Data JPA</td>
+</tr>
+<tr>
+<td>Frontend</td>
+<td>React 19.3, TypeScript 7, React Router 7, Vite 8, hand-written CSS</td>
+</tr>
+<tr>
+<td>Database</td>
+<td>PostgreSQL 16 in production profile; H2 in PostgreSQL mode locally</td>
+</tr>
+<tr>
+<td>Migrations</td>
+<td>Flyway, schema at V5</td>
+</tr>
+<tr>
+<td>Cache / rate limits</td>
+<td>Optional Redis 7 (Lettuce); in-memory fallback</td>
+</tr>
+<tr>
+<td>Messaging</td>
+<td>Transactional outbox; optional Kafka publishing, no bundled consumer</td>
+</tr>
+<tr>
+<td>Auth</td>
+<td>Local credentials, Argon2id, JJWT 0.13, optional TOTP MFA</td>
+</tr>
+<tr>
+<td>Observability</td>
+<td>Micrometer, Prometheus, Actuator probes, optional OpenTelemetry (OTLP)</td>
+</tr>
+<tr>
+<td>Packaging</td>
+<td>Multi-stage Docker image; single jar; Kubernetes manifests</td>
+</tr>
+<tr>
+<td>Tests</td>
+<td>55 backend tests (H2, PostgreSQL, Redis, scheduler, TOTP, config guard) + Playwright smoke</td>
+</tr>
+<tr>
+<td>Code size (current tree)</td>
+<td>151 Java files (~9,535 lines), 22 TypeScript/TSX files (~4,038 lines), 5 migrations (~367 lines)</td>
+</tr>
+<tr>
+<td>API surface</td>
+<td>66 route mappings across 11 controllers</td>
+</tr>
+<tr>
+<td>Data model</td>
+<td>30 tables, all tenant-owned tables carry <code>tenant_id</code></td>
+</tr>
+<tr>
+<td>Current runtime</td>
+<td>Docker Desktop Kubernetes v1.36.1, 2 API replicas + 1 Redis pod, host PostgreSQL 16</td>
+</tr>
+<tr>
+<td>Public demo</td>
+<td>Stable HTTPS URL via Tailscale Funnel; shared demo credentials</td>
+</tr>
+<tr>
+<td>Current cost</td>
+<td>$0 for the local and public demo path</td>
+</tr>
+<tr>
+<td>Production status</td>
+<td>Not provisioned; production-shaped artifacts and rehearsals exist</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="2-the-problem-opspilot-solves">2. The problem OpsPilot solves</h2>
+<h3 id="21-the-operational-problem">2.1 The operational problem</h3>
+<p>In many small and mid-sized organisations, IT work is spread across email, chat, spreadsheets, and
+a ticket tool nobody fully trusts. The consequences are predictable:</p>
+<ul>
+<li>Requests get lost or duplicated because there is no single queue.</li>
+<li>SLAs are informal, so nobody knows a breach is coming until a user complains.</li>
+<li>Changes are approved in chat, with no record of risk, schedule, or rollback plan.</li>
+<li>Knowledge lives in individuals' heads, so onboarding is slow and repeat issues recur.</li>
+<li>Auditors ask who changed what and when, and the answer is reconstructed after the fact.</li>
+<li>Managed service providers need strict separation between customer tenants, but small tools treat
+  tenancy as an afterthought.</li>
+</ul>
+<p>OpsPilot addresses these problems as one coherent domain rather than a collection of disconnected
+screens.</p>
+<h3 id="22-who-it-is-for">2.2 Who it is for</h3>
+<table>
+<thead>
+<tr>
+<th>User</th>
+<th>What they need</th>
+<th>How OpsPilot helps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Employee / requester</strong></td>
+<td>Report a problem, request equipment or access, see progress</td>
+<td>Self-service tickets, service catalogue, comments, notifications, own-ticket scoping</td>
+</tr>
+<tr>
+<td><strong>Service desk agent</strong></td>
+<td>A prioritised queue, clear ownership, context, and a repeatable process</td>
+<td>Assignment, impact × urgency priority, enforced lifecycle, internal notes, SLA clocks, knowledge</td>
+</tr>
+<tr>
+<td><strong>Team lead / service manager</strong></td>
+<td>Visibility, SLA control, workload balance, evidence</td>
+<td>Dashboards, SLA policies and calendars, reports and CSV export, audit trail, team assignment</td>
+</tr>
+<tr>
+<td><strong>CAB approver</strong></td>
+<td>Assess risk and approve or reject changes</td>
+<td>Change requests with implementation/rollback plans, schedule windows, recorded decisions</td>
+</tr>
+<tr>
+<td><strong>Tenant administrator</strong></td>
+<td>Manage users, teams, policy, and recovery</td>
+<td>User/team administration, tenant settings, MFA enforcement, audited MFA reset</td>
+</tr>
+<tr>
+<td><strong>MSP operator</strong></td>
+<td>Serve multiple customers without data leakage</td>
+<td>Multiple tenants in one deployment, tenant-scoped data and uniqueness, cross-tenant <code>404</code></td>
+</tr>
+<tr>
+<td><strong>Architect / developer</strong></td>
+<td>Understand and extend the system safely</td>
+<td>Modular boundaries, ADRs, OpenAPI, integration tests, threat model, deployment assets</td>
+</tr>
+<tr>
+<td><strong>Small or regulated team</strong></td>
+<td>Data control and audit evidence without a large SaaS bill</td>
+<td>Self-hosted deployment, hash-chained audit, PostgreSQL, Kubernetes or single jar</td>
+</tr>
+</tbody>
+</table>
+<h3 id="23-jobs-to-be-done">2.3 Jobs to be done</h3>
+<ul>
+<li>“When something breaks, I want one place to report it and a realistic expectation of when it
+  will be fixed.”</li>
+<li>“When work arrives, I want it prioritised consistently, not by who shouted loudest.”</li>
+<li>“When an SLA is at risk, I want to know before it breaches.”</li>
+<li>“When a change is risky, I want evidence that the right people approved it.”</li>
+<li>“When an auditor asks, I want a trustworthy trail, not a reconstruction.”</li>
+<li>“When I run IT for several customers, I want one platform without mixing their data.”</li>
+</ul>
+<hr />
+<h2 id="3-what-the-product-does">3. What the product does</h2>
+<h3 id="31-tenancy-and-access-control">3.1 Tenancy and access control</h3>
+<p>OpsPilot is multi-tenant by design. Every tenant-owned table carries <code>tenant_id</code>; unique constraints
+are tenant-scoped, such as <code>(tenant_id, ticket_number)</code>, <code>(tenant_id, email)</code>, and
+<code>(tenant_id, tag)</code>. The tenant is bound from the signed JWT on every request. A request body cannot
+choose a tenant. Looking up an identifier that belongs to another tenant returns <code>404</code>, so the API
+does not leak existence.</p>
+<p>Roles are fixed and enforced server-side:</p>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Typical capabilities</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>EMPLOYEE</code></td>
+<td>Create and view own tickets, comment, use the catalogue, read published knowledge</td>
+</tr>
+<tr>
+<td><code>AGENT</code></td>
+<td>Work assigned tickets, add internal notes, update assets and changes</td>
+</tr>
+<tr>
+<td><code>LEAD</code></td>
+<td>Assign work, manage teams, view audit and SLA governance, raise major incidents</td>
+</tr>
+<tr>
+<td><code>APPROVER</code></td>
+<td>Make CAB decisions</td>
+</tr>
+<tr>
+<td><code>ADMIN</code></td>
+<td>Tenant administration, users, teams, policy, MFA reset, all tenant data</td>
+</tr>
+</tbody>
+</table>
+<p>The SPA hides actions a user cannot perform, but the API is the enforcement point. This matters:
+front-end visibility is cosmetic, not a security control.</p>
+<h3 id="32-ticketing-and-incident-management">3.2 Ticketing and incident management</h3>
+<ul>
+<li>Incidents and service requests share a ticket model but have distinct creation paths.</li>
+<li>Priority is <strong>derived</strong> from an impact × urgency matrix (P1–P4). Callers cannot set it directly,
+  which prevents priority inflation and keeps reporting consistent.</li>
+<li>The lifecycle is enforced in the service:</li>
+</ul>
+<p><code>NEW → TRIAGED → ASSIGNED → IN_PROGRESS → RESOLVED → CLOSED
+    ├── PENDING_REQUESTER ────────────────┘
+    └── PENDING_VENDOR ───────────────────┘</code></p>
+<ul>
+<li><code>ASSIGNED</code> and <code>IN_PROGRESS</code> are withheld until the ticket has an assignee.</li>
+<li>Tickets can be assigned to a user and/or a team.</li>
+<li>Major incidents can be raised and are visible as such.</li>
+<li>Comments are either requester-visible or internal; employees only ever see their own tickets and
+  public comments.</li>
+<li>Search and filtering are cursor-paginated by status, kind, priority, assignee, team, and free
+  text.</li>
+<li>Ticket mutations support <code>ETag</code> / <code>If-Match</code>; a stale version returns <code>409 Conflict</code>, preventing
+  two agents from silently overwriting each other.</li>
+</ul>
+<p><strong>Why it matters:</strong> the process is not just a set of buttons. Illegal transitions and stale writes
+are rejected by the server, so the ticket history remains trustworthy.</p>
+<h3 id="33-sla-governance">3.3 SLA governance</h3>
+<ul>
+<li>SLA policies are defined per tenant, ticket kind, and priority, with response and resolution
+  targets.</li>
+<li>Business calendars define time zone, working days, and working hours. Holidays are supported.</li>
+<li>Clocks are created with the ticket and compute <code>responseDueAt</code> and <code>resolutionDueAt</code> in business
+  time, skipping weekends and outside-hours time.</li>
+<li>Clock states are <code>running</code>, <code>at-risk</code>, <code>breached</code>, and <code>met</code>, with remaining minutes.</li>
+<li><code>PENDING_REQUESTER</code> and <code>PENDING_VENDOR</code> pause the clock; resuming continues from the paused
+  business-time balance.</li>
+<li>A scheduled evaluator refreshes states and emits notifications/outbox events.</li>
+<li>Dashboards and CSV export expose SLA performance by tenant.</li>
+</ul>
+<p><strong>Why it matters:</strong> most “SLA” implementations are simple wall-clock timers. OpsPilot models the
+business calendar, pause/resume semantics, and breach detection, which is where real service
+management actually gets hard.</p>
+<h3 id="34-service-catalogue-and-knowledge">3.4 Service catalogue and knowledge</h3>
+<ul>
+<li>Catalogue items have a category, code, availability flag, and a request-from-catalogue flow.</li>
+<li>Knowledge articles have draft, published, and archived states, revisions, and publish
+  permissions.</li>
+</ul>
+<p><strong>Why it matters:</strong> repeatable requests and reusable answers reduce ticket volume and speed up
+onboarding. The catalogue turns “I need a laptop” into a structured request rather than an email.</p>
+<h3 id="35-assets-and-change-management">3.5 Assets and change management</h3>
+<ul>
+<li>Asset models and assets carry lifecycle state, ownership, location, and purchase date.</li>
+<li>Change requests carry risk, schedule window, implementation plan, and rollback plan.</li>
+<li>Only users holding <code>APPROVER</code> or <code>ADMIN</code> can be assigned as approvers.</li>
+<li>CAB decisions are recorded; changes can be submitted, approved/rejected, and implemented.</li>
+</ul>
+<p><strong>Why it matters:</strong> tickets describe symptoms, but changes and assets explain cause and context.
+Keeping them in the same system gives agents and approvers a joined-up view without a separate CMDB
+project.</p>
+<h3 id="36-notifications-reporting-and-audit">3.6 Notifications, reporting, and audit</h3>
+<ul>
+<li>A per-user notification inbox with unread counts and read markers.</li>
+<li>Dashboard and SLA reports, plus CSV export for SLA data.</li>
+<li>A hash-chained, append-only audit trail for business actions.</li>
+</ul>
+<p><strong>Why it matters:</strong> users stop asking “any update?” and auditors get evidence rather than
+reconstruction. The audit chain makes tampering detectable, not just discouraged.</p>
+<h3 id="37-security-and-mfa">3.7 Security and MFA</h3>
+<ul>
+<li>Optional per-user TOTP MFA, compatible with standard authenticator apps.</li>
+<li>Ten recovery codes per enrollment, stored as SHA-256 hashes and spent on first use.</li>
+<li>A short-lived, single-use MFA challenge capped at five attempts.</li>
+<li>A tenant administrator can require MFA for every account <strong>after</strong> enabling MFA on their own
+  account.</li>
+<li>Users without an authenticator receive a forced-enrollment challenge instead of tokens.</li>
+<li>Disabling MFA requires the password and a valid factor and revokes active sessions.</li>
+<li>An audited administrator reset is the supported recovery path when a user loses both the
+  authenticator and recovery codes.</li>
+</ul>
+<p><strong>Why it matters:</strong> MFA is not a checkbox. The forced-enrollment and recovery paths are where most
+implementations break, and they are covered by tests.</p>
+<h3 id="38-administration">3.8 Administration</h3>
+<ul>
+<li>User and team administration, team membership, and tenant profile view.</li>
+<li>Role assignment and permission enforcement.</li>
+<li>Tenant-wide MFA policy and audited per-user MFA reset.</li>
+<li>Configuration through environment variables, with a strict production profile.</li>
+</ul>
+<hr />
+<h2 id="4-architecture">4. Architecture</h2>
+<h3 id="41-why-a-modular-monolith">4.1 Why a modular monolith</h3>
+<p>OpsPilot deliberately avoids microservices. For a system of this size, a single deployable gives:</p>
+<ul>
+<li><strong>Transactional consistency</strong> across ticket, SLA, audit, and outbox writes without distributed
+  transactions or eventual-consistency puzzles.</li>
+<li><strong>Simple operations</strong>: one artifact, one database, one set of logs and metrics.</li>
+<li><strong>Fast local development</strong> and a low barrier for a small team.</li>
+<li><strong>A clear extraction path</strong>: modules communicate through published Java interfaces and DTOs, so a
+  module can be split out later if scale or team boundaries justify it.</li>
+</ul>
+<p>The trade-off is that modules share a process and a database. The architecture mitigates this with
+explicit rules (below), not with wishful thinking.</p>
+<h3 id="42-module-map">4.2 Module map</h3>
+<table>
+<thead>
+<tr>
+<th>Module</th>
+<th>Owns</th>
+<th>Published interface</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>common</code></td>
+<td>Tenant/current-user context, RFC 9457 errors, cursor pagination, clock, outbox entity + relay contract</td>
+<td>Shared types</td>
+</tr>
+<tr>
+<td><code>organization</code></td>
+<td>Tenants, teams, membership</td>
+<td><code>OrganizationApi</code></td>
+</tr>
+<tr>
+<td><code>identity</code></td>
+<td>Users, roles, permissions, password hashing, auth, refresh tokens</td>
+<td><code>IdentityApi</code>, <code>AuthService</code>, <code>Permissions</code>, <code>TokenIssuer</code></td>
+</tr>
+<tr>
+<td><code>audit</code></td>
+<td>Append-only, hash-chained audit events</td>
+<td><code>AuditService</code>, <code>AuditQueryApi</code></td>
+</tr>
+<tr>
+<td><code>notification</code></td>
+<td>Per-user notification inbox</td>
+<td><code>NotificationService</code></td>
+</tr>
+<tr>
+<td><code>sla</code></td>
+<td>Policies, calendars, clocks, evaluation</td>
+<td><code>SlaService</code>, <code>SlaQueryApi</code></td>
+</tr>
+<tr>
+<td><code>ticketing</code></td>
+<td>Tickets, lifecycle, comments, catalogue, stats</td>
+<td><code>TicketService</code>, <code>TicketQueryApi</code>, <code>TicketingDtos</code></td>
+</tr>
+<tr>
+<td><code>knowledge</code></td>
+<td>Articles, revisions, publishing</td>
+<td><code>KnowledgeService</code>, <code>KnowledgeDtos</code></td>
+</tr>
+<tr>
+<td><code>assets</code></td>
+<td>Assets, models, change requests, CAB approvals</td>
+<td><code>AssetService</code>, <code>AssetDtos</code></td>
+</tr>
+<tr>
+<td><code>apps/api</code></td>
+<td>Composition root: controllers, filters, security, seed, SPA fallback</td>
+<td>—</td>
+</tr>
+</tbody>
+</table>
+<p>Rules:</p>
+<ol>
+<li>A module depends only on another module's <strong>published interface</strong>, never on its repositories or
+   entities.</li>
+<li>Cross-module side effects go through the <strong>transactional outbox</strong>, not direct calls, unless the
+   call is a synchronous query needed to serve a request.</li>
+<li>The composition root owns HTTP concerns. Business modules do not import Spring MVC types beyond
+   validation annotations.</li>
+</ol>
+<h3 id="43-request-lifecycle">4.3 Request lifecycle</h3>
+<ol>
+<li><code>CorrelationIdFilter</code> assigns or propagates a correlation id into MDC and the response.</li>
+<li><code>LoginRateLimitFilter</code> rejects excess login, refresh, or MFA attempts before credential work.</li>
+<li><code>JwtAuthenticationFilter</code> validates the bearer token and binds <code>TenantContext</code> and
+   <code>CurrentUserContext</code>; both are cleared in a <code>finally</code> block.</li>
+<li>The controller delegates to a module service. Services re-check permissions.</li>
+<li>The service mutates aggregates in a transaction, records an audit event, and writes outbox rows
+   in the same transaction.</li>
+<li>The controller maps the result to a DTO and sets <code>ETag</code> for versioned resources.</li>
+<li><code>ProblemDetailsAdvice</code> translates exceptions into <code>application/problem+json</code> with <code>type</code>, <code>title</code>,
+   <code>status</code>, <code>detail</code>, <code>code</code>, and <code>correlationId</code>.</li>
+</ol>
+<h3 id="44-data-model">4.4 Data model</h3>
+<p>The schema has 30 tables. Principal relationships:</p>
+<pre><code>tenant ─┬─&lt; app_user ──&lt; user_role &gt;── role
+        ├─&lt; team ──&lt; team_member
+        ├─&lt; business_calendar ──&lt; sla_policy ──&lt; sla_clock &gt;── ticket
+        ├─&lt; service_catalog_item ──&lt; ticket
+        ├─&lt; ticket ──&lt; ticket_comment
+        ├─&lt; asset ──&lt; asset_model
+        ├─&lt; change_request ──&lt; change_approval
+        ├─&lt; knowledge_article ──&lt; article_revision
+        ├─&lt; notification
+        ├─&lt; audit_event
+        └─&lt; outbox_event
+</code></pre>
+<p>Additional tables cover refresh tokens, idempotency records, ticket/change sequences, MFA
+recovery codes and challenges, and the non-tenant <code>scheduler_lease</code> coordination table. Migrations
+are forward-only Flyway files V1–V5.</p>
+<h3 id="45-consistency-and-events">4.5 Consistency and events</h3>
+<ul>
+<li><strong>Transactions:</strong> each command runs in one database transaction.</li>
+<li><strong>Optimistic locking:</strong> JPA <code>@Version</code> plus HTTP <code>ETag</code> / <code>If-Match</code> protects concurrent ticket
+  mutations.</li>
+<li><strong>Audit:</strong> an audit row is written in the same transaction as the business change and linked to
+  the tenant's previous hash.</li>
+<li><strong>Outbox:</strong> business events are rows committed atomically with the change. A scheduled relay marks
+  them published and optionally publishes to Kafka, avoiding the dual-write problem.</li>
+<li><strong>Idempotency:</strong> unsafe requests may carry an idempotency key; the stored outcome is replayed
+  instead of re-applying the command.</li>
+<li><strong>Scheduler lease:</strong> the outbox relay and SLA evaluator acquire a TTL lease so replicas do not run
+  duplicate jobs. If a replica dies, another takes over after the lease expires.</li>
+</ul>
+<h3 id="46-scaling-notes">4.6 Scaling notes</h3>
+<ul>
+<li>Sessions are stateless JWTs, so API replicas can scale horizontally.</li>
+<li>The Kubernetes HPA runs 2–6 replicas at 70% CPU.</li>
+<li>Schedulers coordinate through the database lease.</li>
+<li>Outbox delivery is at-least-once; consumers must be idempotent.</li>
+<li>Hot-path indexes cover <code>(tenant_id, status)</code>, <code>(tenant_id, assignee_id)</code>, <code>(tenant_id,
+  occurred_at)</code>, and <code>(tenant_id, resolution_due_at)</code>.</li>
+<li>Read replicas can be added for query endpoints because requests do not depend on in-memory
+  session state.</li>
+</ul>
+<hr />
+<h2 id="5-technology-stack-in-detail">5. Technology stack in detail</h2>
+<h3 id="51-backend">5.1 Backend</h3>
+<table>
+<thead>
+<tr>
+<th>Technology</th>
+<th>Version</th>
+<th>Role</th>
+<th>Why it was chosen</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Java</td>
+<td>21 (Temurin)</td>
+<td>Runtime</td>
+<td>Modern LTS with records, pattern matching, virtual threads available; broad ecosystem</td>
+</tr>
+<tr>
+<td>Spring Boot</td>
+<td>4.2.0</td>
+<td>Application framework</td>
+<td>Mature security, data, validation, actuator, and testing support</td>
+</tr>
+<tr>
+<td>Spring Framework</td>
+<td>7</td>
+<td>Core</td>
+<td>Dependency injection, MVC, transactions</td>
+</tr>
+<tr>
+<td>Spring Security</td>
+<td>7</td>
+<td>Auth and authorization</td>
+<td>Filter chain, method security, password encoders, headers</td>
+</tr>
+<tr>
+<td>Spring Data JPA / Hibernate</td>
+<td>Boot-managed</td>
+<td>Persistence</td>
+<td>Aggregate mapping, optimistic locking, derived queries</td>
+</tr>
+<tr>
+<td>Flyway</td>
+<td>Boot-managed</td>
+<td>Schema migrations</td>
+<td>Versioned, repeatable schema changes with startup validation</td>
+</tr>
+<tr>
+<td>PostgreSQL</td>
+<td>16</td>
+<td>Primary database</td>
+<td>Strong consistency, mature operations, tenant-scoped constraints, JSON-free relational clarity</td>
+</tr>
+<tr>
+<td>H2</td>
+<td>Boot-managed</td>
+<td>Local/dev database</td>
+<td>Zero-install local run in PostgreSQL compatibility mode</td>
+</tr>
+<tr>
+<td>Redis / Lettuce</td>
+<td>7</td>
+<td>Shared rate-limit counters</td>
+<td>Cross-replica auth budgets; graceful in-memory fallback</td>
+</tr>
+<tr>
+<td>JJWT</td>
+<td>0.13.0</td>
+<td>JWT issuance/validation</td>
+<td>Explicit, auditable token handling</td>
+</tr>
+<tr>
+<td>BouncyCastle</td>
+<td>1.87</td>
+<td>Argon2id support</td>
+<td>Strong password hashing beyond BCrypt defaults</td>
+</tr>
+<tr>
+<td>springdoc-openapi</td>
+<td>3.2.1</td>
+<td>OpenAPI 3 / Swagger</td>
+<td>Contract visibility and client generation</td>
+</tr>
+<tr>
+<td>Micrometer / Prometheus</td>
+<td>Boot-managed</td>
+<td>Metrics</td>
+<td>Standard dimensional metrics and business gauges</td>
+</tr>
+<tr>
+<td>OpenTelemetry / OTLP</td>
+<td>Boot-managed</td>
+<td>Tracing</td>
+<td>Optional distributed tracing without forcing a collector</td>
+</tr>
+<tr>
+<td>Spring Kafka</td>
+<td>Boot-managed</td>
+<td>Optional outbox publishing</td>
+<td>Integration path without requiring Kafka locally</td>
+</tr>
+<tr>
+<td>Maven</td>
+<td>3.9+</td>
+<td>Build</td>
+<td>Multi-module reactor with reproducible builds</td>
+</tr>
+</tbody>
+</table>
+<h3 id="52-frontend">5.2 Frontend</h3>
+<table>
+<thead>
+<tr>
+<th>Technology</th>
+<th>Version</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>React</td>
+<td>19.3</td>
+<td>UI components and state</td>
+</tr>
+<tr>
+<td>TypeScript</td>
+<td>7.0</td>
+<td>Type safety across API contracts and UI</td>
+</tr>
+<tr>
+<td>React Router</td>
+<td>7.18</td>
+<td>Client-side routing</td>
+</tr>
+<tr>
+<td>Vite</td>
+<td>8.4</td>
+<td>Dev server and production build</td>
+</tr>
+<tr>
+<td>Hand-written CSS</td>
+<td>—</td>
+<td>No UI kit dependency; full control over the visual system</td>
+</tr>
+<tr>
+<td>Playwright</td>
+<td>1.65</td>
+<td>Browser smoke tests (Chromium)</td>
+</tr>
+</tbody>
+</table>
+<p>The SPA is copied into <code>apps/api/src/main/resources/static</code> at build time and served by Spring Boot.
+Unknown non-API routes fall forward to <code>index.html</code>. This gives a <strong>single-artifact deployment</strong>:
+there is no separate frontend server or CDN to operate.</p>
+<h3 id="53-data-and-consistency">5.3 Data and consistency</h3>
+<ul>
+<li>30 tables, 5 Flyway migrations, tenant-scoped uniqueness.</li>
+<li>Transactional outbox, idempotency records, optimistic locking.</li>
+<li>Hash-chained audit events.</li>
+<li>Scheduler lease for background work.</li>
+<li>Cursor pagination with bounded page sizes.</li>
+</ul>
+<h3 id="54-security-stack">5.4 Security stack</h3>
+<ul>
+<li>Argon2id password hashing.</li>
+<li>15-minute JWT access tokens; 256-bit refresh tokens stored only as SHA-256 hashes.</li>
+<li>Refresh rotation, reuse detection, and token-family revocation.</li>
+<li><code>HttpOnly</code>, <code>SameSite=Strict</code> refresh cookie scoped to <code>/api/v1/auth</code>.</li>
+<li>Double-submit CSRF on refresh/logout.</li>
+<li>Persistent failed-login counters and temporary lockout.</li>
+<li>Per-source rate limits, optionally shared through Redis.</li>
+<li>TOTP MFA with hashed recovery codes and single-use challenges.</li>
+<li>CSP, HSTS, <code>X-Frame-Options: DENY</code>, <code>Referrer-Policy</code>, <code>Permissions-Policy</code>.</li>
+<li>RFC 9457 problem details without stack traces.</li>
+<li>Actuator limited to health, info, and Prometheus.</li>
+</ul>
+<h3 id="55-delivery-and-operations">5.5 Delivery and operations</h3>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Technology / artifact</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Container</td>
+<td>Multi-stage Dockerfile: Node 22 build, Maven 3.9/Temurin 21 build, Temurin 21 JRE Alpine runtime</td>
+</tr>
+<tr>
+<td>Runtime hardening</td>
+<td>Non-root user, read-only root filesystem, dropped capabilities, <code>RuntimeDefault</code> seccomp</td>
+</tr>
+<tr>
+<td>Orchestration</td>
+<td>Kubernetes Deployment, Service, Ingress, HPA, PDB, NetworkPolicy, ServiceMonitor</td>
+</tr>
+<tr>
+<td>Local orchestration</td>
+<td>Docker Desktop Kubernetes with LoadBalancer on <code>localhost:80</code></td>
+</tr>
+<tr>
+<td>Public demo</td>
+<td>Tailscale Funnel (stable HTTPS) or Cloudflare quick tunnel (disposable fallback)</td>
+</tr>
+<tr>
+<td>Metrics / alerts</td>
+<td>Prometheus, Alertmanager, Grafana dashboard, SLO recording and burn-rate rules</td>
+</tr>
+<tr>
+<td>Load testing</td>
+<td>k6 authenticated read-path script</td>
+</tr>
+<tr>
+<td>CI</td>
+<td>GitHub Actions: JDK 21, Node 22, Maven verify, Playwright, Trivy image scan, compose smoke</td>
+</tr>
+<tr>
+<td>Supply chain</td>
+<td>Image digest pinning script and rollback script</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="6-security-engineering">6. Security engineering</h2>
+<h3 id="61-threat-model-in-brief">6.1 Threat model in brief</h3>
+<p>The threat model is STRIDE-style and scoped to the API, SPA, and data stores. Assets include tenant
+data, credentials and refresh tokens, the audit trail, SLA and approval records, signing keys, and
+outbox events. Trust boundaries are the browser (untrusted), the API (trusted), the database
+(trusted but network-isolated), and optional Kafka (outside the transaction boundary).</p>
+<p>Principal threats and mitigations:</p>
+<table>
+<thead>
+<tr>
+<th>Threat</th>
+<th>Mitigation</th>
+<th>Residual risk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Cross-tenant access</td>
+<td>Tenant from JWT only; tenant-qualified queries; <code>404</code> on cross-tenant ids; integration tests</td>
+<td>A missed predicate in new code; database RLS would add defense in depth</td>
+</tr>
+<tr>
+<td>Stolen bearer token</td>
+<td>15-minute TTL; refresh cookie unreadable by JavaScript</td>
+<td>Token valid until expiry; no denylist</td>
+</tr>
+<tr>
+<td>Refresh-token replay</td>
+<td>Hashed, rotated, revoked; reuse revokes the token family</td>
+<td>Detection depends on stored-hash lookup and log alarms</td>
+</tr>
+<tr>
+<td>Credential stuffing</td>
+<td>Argon2id, generic errors, lockout, per-source rate limits, optional TOTP</td>
+<td>Redis outage falls back to per-instance counters; edge bot protection still needed</td>
+</tr>
+<tr>
+<td>Authenticator loss</td>
+<td>Ten hashed recovery codes; admin reset</td>
+<td>Admin reset is a high-trust operation</td>
+</tr>
+<tr>
+<td>Privilege escalation</td>
+<td>Server-side permission checks; fixed roles</td>
+<td>Admin compromise is total for the tenant</td>
+</tr>
+<tr>
+<td>XSS token theft</td>
+<td>Access token in <code>sessionStorage</code>; React escaping</td>
+<td>XSS can act as the user while the tab is open</td>
+</tr>
+<tr>
+<td>CSRF</td>
+<td><code>SameSite=Strict</code>, narrow cookie path, CORS allowlist, Origin guard, CSRF token</td>
+<td>A same-origin compromised script can read the CSRF cookie</td>
+</tr>
+<tr>
+<td>SQL injection</td>
+<td>JPA/parameterized queries</td>
+<td>Low</td>
+</tr>
+<tr>
+<td>Audit tampering</td>
+<td>SHA-256 chain with previous-hash linkage</td>
+<td>A database administrator can rewrite the whole chain; external anchoring is required</td>
+</tr>
+<tr>
+<td>Event loss/duplication</td>
+<td>Transactional outbox, at-least-once delivery, lease</td>
+<td>Failover can replay a batch; consumers must be idempotent</td>
+</tr>
+<tr>
+<td>Enumeration</td>
+<td>Uniform <code>404</code>, generic auth errors, no stack traces</td>
+<td>Timing differences remain possible</td>
+</tr>
+<tr>
+<td>Resource exhaustion</td>
+<td>Bounded pages, validation, auth rate limits</td>
+<td>No general API quotas or WAF</td>
+</tr>
+</tbody>
+</table>
+<h3 id="62-authentication-and-session-lifecycle">6.2 Authentication and session lifecycle</h3>
+<ol>
+<li>The user submits tenant slug, email, and password.</li>
+<li>The password is verified against an Argon2id hash.</li>
+<li>If MFA is enabled, a short-lived challenge is issued instead of tokens.</li>
+<li>On success, a 15-minute access token is returned and a rotating refresh token is set as an
+   <code>HttpOnly</code> cookie.</li>
+<li>Refresh rotates the token; reusing a revoked token revokes the user's remaining token family.</li>
+<li>Logout revokes the refresh token and clears the cookie.</li>
+</ol>
+<p>The access token lives in <code>sessionStorage</code>, not <code>localStorage</code>, which limits persistence. The
+refresh token is never readable by JavaScript. CSRF is required for refresh and logout.</p>
+<h3 id="63-mfa-design">6.3 MFA design</h3>
+<ul>
+<li>TOTP: RFC 6238, SHA-1, six digits, 30-second step, ±1 step skew.</li>
+<li>Enrollment: pending secret becomes active only after a valid code.</li>
+<li>Recovery: ten single-use codes, SHA-256 hashed, spent on first use.</li>
+<li>Challenge: opaque, stored as SHA-256 hash, five-minute lifetime, maximum five attempts.</li>
+<li>Tenant policy: an admin with active MFA can require MFA for everyone; users without a factor get a
+  forced-enrollment challenge instead of tokens.</li>
+<li>Recovery path: an admin can reset a user's MFA; the reset is audited.</li>
+<li>Guard rail: disabling MFA is blocked while the tenant requires it.</li>
+</ul>
+<h3 id="64-tenant-isolation">6.4 Tenant isolation</h3>
+<p>Tenant isolation is enforced at multiple layers:</p>
+<ul>
+<li>The JWT carries the tenant; request bodies cannot choose it.</li>
+<li>Repositories and services require tenant context.</li>
+<li>Unique constraints are tenant-scoped.</li>
+<li>Cross-tenant reads return <code>404</code>, not <code>403</code>, to avoid existence leaks.</li>
+<li>Context is cleared in a <code>finally</code> block to prevent thread-pool leakage.</li>
+<li>Integration tests exercise cross-tenant <code>404</code>s.</li>
+</ul>
+<p><strong>Honest boundary:</strong> this is application-level isolation in a shared schema. A database
+administrator can still see all tenants. For higher assurance, add PostgreSQL row-level security or
+per-tenant schemas/databases.</p>
+<h3 id="65-audit-integrity">6.5 Audit integrity</h3>
+<p>Each audit event includes the previous event hash for the tenant, and its own hash is computed over
+the event content and previous hash. Modifying or deleting a row breaks continuity. This makes
+tampering detectable, but not impossible for someone with full database control; production should
+anchor hashes to external immutable storage.</p>
+<h3 id="66-production-guard">6.6 Production guard</h3>
+<p>The <code>prod</code> profile refuses to start when:</p>
+<ul>
+<li>the JWT secret is shorter than 32 bytes or contains a development marker;</li>
+<li>cookies are not secure;</li>
+<li>demo seeding is enabled;</li>
+<li>allowed origins are blank or contain localhost;</li>
+<li>the database URL is H2.</li>
+</ul>
+<p>This turns a misconfigured deployment into a startup failure instead of a silently insecure
+service. OpenAPI and Swagger UI are disabled by default in production.</p>
+<hr />
+<h2 id="7-reliability-operations-and-delivery">7. Reliability, operations, and delivery</h2>
+<h3 id="71-test-strategy">7.1 Test strategy</h3>
+<p>The documented suite contains <strong>55 backend tests</strong>:</p>
+<table>
+<thead>
+<tr>
+<th>Suite</th>
+<th>Count</th>
+<th>What it proves</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>H2 API integration</td>
+<td>16</td>
+<td>Full HTTP flows, auth, MFA, tenancy, SLA, ETag, headers, metrics</td>
+</tr>
+<tr>
+<td>PostgreSQL API integration</td>
+<td>17</td>
+<td>Same flows plus Flyway and seed against real PostgreSQL 16</td>
+</tr>
+<tr>
+<td>Auth rate limit</td>
+<td>2</td>
+<td>Fixed windows, RFC 9457 <code>429</code>, passthrough</td>
+</tr>
+<tr>
+<td>Redis limiter</td>
+<td>1</td>
+<td>Two instances share one counter and TTL</td>
+</tr>
+<tr>
+<td>Scheduler lease</td>
+<td>2</td>
+<td>One owner, second blocked, expired lease takeover</td>
+</tr>
+<tr>
+<td>Business calendar</td>
+<td>9</td>
+<td>Working hours, weekends, time-zone edges</td>
+</tr>
+<tr>
+<td>Ticketing rules</td>
+<td>3</td>
+<td>Priority derivation and lifecycle transitions</td>
+</tr>
+<tr>
+<td>TOTP</td>
+<td>3</td>
+<td>RFC 6238 vector, skew, malformed codes</td>
+</tr>
+<tr>
+<td>Production config guard</td>
+<td>2</td>
+<td>Rejects unsafe config; accepts safe config</td>
+</tr>
+</tbody>
+</table>
+<p>The PostgreSQL and Redis suites use Testcontainers and skip automatically when Docker is
+unavailable. Playwright covers the primary browser flow: login, dashboard, tickets, audit, SLA, and
+knowledge.</p>
+<h3 id="72-ci-pipeline">7.2 CI pipeline</h3>
+<p>GitHub Actions runs two jobs:</p>
+<ol>
+<li><strong>Build, test, browser smoke</strong>
+   - JDK 21 and Node 22 with dependency caching.
+   - Build the SPA and embed it into the API resources.
+   - <code>mvn -B verify</code> (H2 + PostgreSQL Testcontainers).
+   - Start the packaged jar with an in-memory H2 database.
+   - Run Playwright Chromium against it.</li>
+<li><strong>Container build, scan, and PostgreSQL smoke</strong>
+   - Build the runtime image.
+   - Scan with Trivy for HIGH/CRITICAL vulnerabilities.
+   - Start the PostgreSQL compose stack.
+   - Verify the SPA, login, and dashboard report over HTTP.</li>
+</ol>
+<h3 id="73-observability">7.3 Observability</h3>
+<ul>
+<li><code>/actuator/health/liveness</code> and <code>/actuator/health/readiness</code> for Kubernetes probes.</li>
+<li><code>/actuator/prometheus</code> for metrics.</li>
+<li>Business gauges: outbox pending count, oldest pending age, SLA clocks by state.</li>
+<li>HTTP/JVM metrics through Micrometer.</li>
+<li>Optional ECS JSON logging (<code>json</code> profile) and OTLP tracing (<code>tracing</code> profile).</li>
+<li>Correlation IDs in logs and responses.</li>
+</ul>
+<p>The observability bundle includes:</p>
+<table>
+<thead>
+<tr>
+<th>Alert</th>
+<th>Condition</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>OpsPilotDown</code></td>
+<td>scrape target unreachable for 2m</td>
+</tr>
+<tr>
+<td><code>OpsPilotHighErrorRate</code></td>
+<td>5xx ratio above 5% for 5m</td>
+</tr>
+<tr>
+<td><code>OpsPilotLatencyHigh</code></td>
+<td>p95 above 2s for 10m</td>
+</tr>
+<tr>
+<td><code>OpsPilotOutboxBacklog</code></td>
+<td>&gt;100 pending events for 10m</td>
+</tr>
+<tr>
+<td><code>OpsPilotOutboxStalled</code></td>
+<td>oldest pending event older than 5m</td>
+</tr>
+<tr>
+<td><code>OpsPilotSlaBreaches</code></td>
+<td>any SLA clock breached for 5m</td>
+</tr>
+<tr>
+<td><code>OpsPilotSchedulerInactive</code></td>
+<td>no lease acquired for 15m</td>
+</tr>
+<tr>
+<td><code>OpsPilotAuthRateLimited</code></td>
+<td>sustained auth throttling</td>
+</tr>
+<tr>
+<td><code>OpsPilotRedisRateLimiterDegraded</code></td>
+<td>Redis fallback observed</td>
+</tr>
+<tr>
+<td><code>OpsPilotHeapPressure</code></td>
+<td>heap above 90% for 10m</td>
+</tr>
+</tbody>
+</table>
+<p>SLO recording rules assume a 99.9% monthly availability objective and 1.5s p95 latency objective;
+these are starting points, not certified targets.</p>
+<h3 id="74-kubernetes-and-production-shaped-deployment">7.4 Kubernetes and production-shaped deployment</h3>
+<p>The manifests include:</p>
+<ul>
+<li>Namespace, ConfigMap, and secret references.</li>
+<li>Deployment with 2 replicas, rolling updates, non-root user, read-only root filesystem, dropped
+  capabilities, and <code>RuntimeDefault</code> seccomp.</li>
+<li>Liveness and readiness probes.</li>
+<li>Service, Ingress with TLS, HPA (2–6 replicas at 70% CPU), and PodDisruptionBudget.</li>
+<li>NetworkPolicy restricting ingress and egress (DNS, Redis, PostgreSQL, HTTPS, OTLP).</li>
+<li>ServiceMonitor for Prometheus Operator.</li>
+<li>Daily PostgreSQL logical backup CronJob with a 20Gi volume and seven-day retention.</li>
+<li>External Secrets template for a real secret manager.</li>
+</ul>
+<p>This is a <strong>starting point</strong>, not a turnkey platform. It still needs a registry, managed PostgreSQL,
+managed Redis, DNS/TLS, secret manager, alert receiver, and staging validation.</p>
+<h3 id="75-release-and-recovery-procedures">7.5 Release and recovery procedures</h3>
+<ul>
+<li><code>scripts/production-preflight.ps1</code> rejects unsafe configuration before deployment.</li>
+<li><code>scripts/pin-image.ps1</code> resolves and pins an immutable image digest and waits for rollout.</li>
+<li><code>scripts/rollback.ps1</code> performs <code>kubectl rollout undo</code> and reports pods.</li>
+<li>PostgreSQL logical dump/restore was rehearsed into a disposable database.</li>
+<li>Flyway migrations are forward-only; destructive changes require a backup/PITR restore, not a
+  rollback.</li>
+<li>Alerts were rehearsed through Prometheus → Alertmanager → a local webhook receiver.</li>
+</ul>
+<h3 id="76-current-deployment">7.6 Current deployment</h3>
+<table>
+<thead>
+<tr>
+<th>Layer</th>
+<th>Current state</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Orchestrator</td>
+<td>Docker Desktop Kubernetes v1.36.1</td>
+</tr>
+<tr>
+<td>API</td>
+<td>2 replicas, ready, behind a LoadBalancer</td>
+</tr>
+<tr>
+<td>Cache</td>
+<td>1 in-cluster Redis pod</td>
+</tr>
+<tr>
+<td>Database</td>
+<td>Disposable PostgreSQL 16 container on host port <code>55433</code>, Flyway V5</td>
+</tr>
+<tr>
+<td>Local URL</td>
+<td><code>http://localhost</code></td>
+</tr>
+<tr>
+<td>Public URL</td>
+<td>Stable <code>https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> via Tailscale Funnel</td>
+</tr>
+<tr>
+<td>Image</td>
+<td>Locally built <code>localhost:5001/opspilot-api:dev</code> from the packaged jar</td>
+</tr>
+<tr>
+<td>Demo data</td>
+<td>Two tenants (<code>acme</code>, <code>globex</code>), nine users, three teams, catalogue, tickets, assets, changes, articles</td>
+</tr>
+</tbody>
+</table>
+<p>The public demo is a real Kubernetes deployment, but it is not production: plain HTTP internally,
+demo seeding enabled, shared credentials, no WAF, no SLA, and no managed data services.</p>
+<hr />
+<h2 id="8-what-makes-opspilot-special">8. What makes OpsPilot special</h2>
+<h3 id="81-the-differentiators">8.1 The differentiators</h3>
+<h4 id="1-tenant-isolation-as-an-invariant">1. Tenant isolation as an invariant</h4>
+<p>Many small ITSM tools add a <code>tenant</code> column and call it multi-tenancy. OpsPilot treats the tenant as
+a security boundary: it comes from the JWT, it is required by repositories and services, unique
+constraints are tenant-scoped, cross-tenant lookups return <code>404</code>, and context is cleared after each
+request. The integration tests exercise cross-tenant behavior rather than assuming it.</p>
+<p><strong>Why it is special:</strong> it makes the system credible for MSPs and internal platforms where one
+accidental query could expose another customer.</p>
+<h4 id="2-security-depth-beyond-the-demo">2. Security depth beyond the demo</h4>
+<p>A typical portfolio project stops at login and a JWT. OpsPilot implements the parts that make
+sessions survivable in the real world: refresh rotation, reuse detection, token-family revocation,
+CSRF, lockout, Redis-shared rate limits, TOTP MFA, hashed recovery codes, forced enrollment,
+tenant-wide policy, audited reset, secure headers, and a production config guard.</p>
+<p><strong>Why it is special:</strong> the security model is coherent end to end, including recovery and
+enforcement edge cases.</p>
+<h4 id="3-tamper-evident-audit">3. Tamper-evident audit</h4>
+<p>Audit events are append-only and hash-chained. A modified or deleted row breaks continuity.</p>
+<p><strong>Why it is special:</strong> it turns “we have logs” into “we can detect tampering,” which matters for
+change governance and incident investigations.</p>
+<h4 id="4-correctness-under-concurrency-and-failure">4. Correctness under concurrency and failure</h4>
+<p>Optimistic locking, idempotency keys, a transactional outbox, and a database scheduler lease are
+not features users see, but they prevent the classic failures: lost updates, duplicated commands,
+events that exist without their business change, and schedulers running twice.</p>
+<p><strong>Why it is special:</strong> these are distributed-systems concerns implemented inside a monolith
+without the operational cost of a broker or a separate scheduler service.</p>
+<h4 id="5-business-time-sla-engine">5. Business-time SLA engine</h4>
+<p>The SLA engine models calendars, time zones, working hours, holidays, pause/resume, at-risk states,
+and breach detection.</p>
+<p><strong>Why it is special:</strong> it handles the messy reality of service contracts instead of a naive timer.</p>
+<h4 id="6-modular-monolith-with-explicit-contracts">6. Modular monolith with explicit contracts</h4>
+<p>Nine business modules communicate through published interfaces and DTOs. The composition root owns
+HTTP, security, and scheduling. ADRs record the trade-offs.</p>
+<p><strong>Why it is special:</strong> it gives most of the maintainability benefits associated with microservices
+without the network, deployment, and consistency costs.</p>
+<h4 id="7-operability-and-production-guardrails">7. Operability and production guardrails</h4>
+<p>Probes, metrics, SLO rules, alerts, hardened Kubernetes manifests, backups, preflight checks, digest
+pinning, rollback, CI scanning, and a fail-fast production profile.</p>
+<p><strong>Why it is special:</strong> the project is designed to be operated, not just demonstrated.</p>
+<h4 id="8-single-artifact-zero-cost-deployability">8. Single artifact, zero-cost deployability</h4>
+<p>The SPA is embedded in the API jar. The same artifact runs on a laptop with H2, in Docker Compose
+with PostgreSQL, or on Kubernetes. The current demo costs $0 and is reachable from a phone.</p>
+<p><strong>Why it is special:</strong> it removes the usual gap between “works on my machine” and “someone can
+actually use it.”</p>
+<h4 id="9-transparency-about-limits">9. Transparency about limits</h4>
+<p>The README, threat model, and production checklist explicitly state what is missing: OIDC, WAF,
+PITR, managed Redis HA, attachments, external consumers, capacity certification, and pen testing.</p>
+<p><strong>Why it is special:</strong> it makes the project trustworthy. There is no pretending that a local
+Kubernetes cluster is a production service.</p>
+<h3 id="82-comparison-with-other-options">8.2 Comparison with other options</h3>
+<p>The comparison below is qualitative. OpsPilot is not a feature-for-feature competitor to mature
+commercial suites; it is a different kind of product.</p>
+<table>
+<thead>
+<tr>
+<th>Dimension</th>
+<th>OpsPilot</th>
+<th>ServiceNow</th>
+<th>Jira Service Management</th>
+<th>Freshservice / Zendesk</th>
+<th>osTicket / GLPI</th>
+<th>In-house build</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Deployment</td>
+<td>Self-hosted jar / Kubernetes; local demo</td>
+<td>Vendor SaaS / private cloud</td>
+<td>SaaS / Data Center</td>
+<td>SaaS</td>
+<td>Self-hosted</td>
+<td>Whatever you build</td>
+</tr>
+<tr>
+<td>Cost</td>
+<td>$0 for the demo path; infra cost only</td>
+<td>High enterprise licensing</td>
+<td>Per-agent SaaS</td>
+<td>Per-agent SaaS</td>
+<td>Low / open source</td>
+<td>Engineering time + ops</td>
+</tr>
+<tr>
+<td>Multi-tenancy</td>
+<td>First-class, application-enforced</td>
+<td>Strong, enterprise-grade</td>
+<td>Strong</td>
+<td>Strong</td>
+<td>Limited / add-on</td>
+<td>Usually bolted on</td>
+</tr>
+<tr>
+<td>ITSM breadth</td>
+<td>Incidents, requests, catalogue, SLA, assets, changes/CAB, knowledge</td>
+<td>Very broad</td>
+<td>Broad</td>
+<td>Broad</td>
+<td>Basic to moderate</td>
+<td>Varies</td>
+</tr>
+<tr>
+<td>Security engineering</td>
+<td>Argon2id, refresh rotation, CSRF, MFA, lockout, rate limits, prod guard</td>
+<td>Mature, certified</td>
+<td>Mature</td>
+<td>Mature</td>
+<td>Varies</td>
+<td>Varies</td>
+</tr>
+<tr>
+<td>Audit integrity</td>
+<td>Hash-chained, append-only</td>
+<td>Strong audit</td>
+<td>Strong audit</td>
+<td>Audit logs</td>
+<td>Basic logs</td>
+<td>Usually basic</td>
+</tr>
+<tr>
+<td>Extensibility</td>
+<td>Published module interfaces; Kafka outbox option</td>
+<td>Marketplace, workflows, integrations</td>
+<td>Atlassian ecosystem</td>
+<td>Integrations</td>
+<td>Plugins</td>
+<td>Unlimited but costly</td>
+</tr>
+<tr>
+<td>Operations</td>
+<td>Probes, metrics, SLOs, K8s, backups, preflight</td>
+<td>Managed</td>
+<td>Managed</td>
+<td>Managed</td>
+<td>Self-managed</td>
+<td>Self-managed</td>
+</tr>
+<tr>
+<td>Customisation</td>
+<td>Code-level, transparent</td>
+<td>Low-code workflows</td>
+<td>Workflows/apps</td>
+<td>Configurable</td>
+<td>Plugins/code</td>
+<td>Unlimited</td>
+</tr>
+<tr>
+<td>Enterprise ecosystem</td>
+<td>Small / reference-grade</td>
+<td>Very large</td>
+<td>Very large</td>
+<td>Large</td>
+<td>Small</td>
+<td>None</td>
+</tr>
+<tr>
+<td>Best fit</td>
+<td>SMB/internal IT, MSP core, reference architecture, learning</td>
+<td>Large enterprise</td>
+<td>Atlassian organisations</td>
+<td>SaaS-first SMB/mid-market</td>
+<td>Budget self-hosting</td>
+<td>Unique needs with a team</td>
+</tr>
+</tbody>
+</table>
+<h3 id="83-where-mature-products-still-win">8.3 Where mature products still win</h3>
+<p>OpsPilot does not claim to beat established platforms on:</p>
+<ul>
+<li><strong>Integrations and marketplace</strong>: hundreds of connectors, identity providers, monitoring tools,
+  asset discovery, and communication channels.</li>
+<li><strong>Workflow builders</strong>: visual automation, custom forms, and no-code administration.</li>
+<li><strong>CMDB and discovery depth</strong>: automated asset discovery, dependency mapping, and service graphs.</li>
+<li><strong>Reporting and AI</strong>: mature analytics, forecasting, virtual agents, and knowledge suggestions.</li>
+<li><strong>Compliance certifications</strong>: SOC 2, ISO 27001, FedRAMP, and contractual SLAs.</li>
+<li><strong>Global support and scale</strong>: proven multi-region operation, large tenant counts, and 24/7 support.</li>
+<li><strong>Mobile and accessibility</strong>: polished native apps and mature accessibility programmes.</li>
+</ul>
+<h3 id="84-positioning">8.4 Positioning</h3>
+<p>OpsPilot is best understood as:</p>
+<ul>
+<li>a <strong>self-hostable ITSM core</strong> for teams that want control and auditability without a large SaaS
+  contract;</li>
+<li>a <strong>reference architecture</strong> showing how to build a secure, tenant-aware Spring Boot system with
+  real operational discipline;</li>
+<li>a <strong>starting point</strong> for an MSP or internal platform team that needs a coherent domain model and a
+  clear path to production.</li>
+</ul>
+<p>It is not a drop-in replacement for ServiceNow at enterprise scale, and it should not be sold as
+one.</p>
+<hr />
+<h2 id="9-how-opspilot-is-useful-to-users">9. How OpsPilot is useful to users</h2>
+<h3 id="91-by-role">9.1 By role</h3>
+<table>
+<thead>
+<tr>
+<th>Role</th>
+<th>Concrete benefits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>Employee</strong></td>
+<td>One place to report issues and request equipment/access; visibility of status and comments; notifications instead of chasing; realistic SLA expectations</td>
+</tr>
+<tr>
+<td><strong>Agent</strong></td>
+<td>Prioritised queue; clear ownership and team; enforced process; internal notes; SLA countdown; knowledge at the point of work; asset and change context</td>
+</tr>
+<tr>
+<td><strong>Team lead</strong></td>
+<td>Workload visibility; SLA governance; team assignment; audit evidence; CSV exports for reviews</td>
+</tr>
+<tr>
+<td><strong>CAB approver</strong></td>
+<td>Risk, schedule, implementation, and rollback information in one place; recorded decisions</td>
+</tr>
+<tr>
+<td><strong>Admin</strong></td>
+<td>User/team management; tenant policy; MFA enforcement; audited recovery; configuration guardrails</td>
+</tr>
+<tr>
+<td><strong>MSP operator</strong></td>
+<td>Multiple tenants in one deployment; tenant-scoped data and constraints; cross-tenant 404s; one operational footprint</td>
+</tr>
+<tr>
+<td><strong>Architect/developer</strong></td>
+<td>Clear module boundaries; ADRs; OpenAPI; integration tests; reproducible deployment; extension path</td>
+</tr>
+<tr>
+<td><strong>Regulated team</strong></td>
+<td>Self-hosting; data control; tamper-evident audit; explicit security posture; documented residual risk</td>
+</tr>
+</tbody>
+</table>
+<h3 id="92-by-scenario">9.2 By scenario</h3>
+<p><strong>Small internal IT team.</strong> Replace email and spreadsheets with a single queue, a catalogue, and SLA
+visibility. Run the jar or a small Kubernetes deployment; no SaaS procurement.</p>
+<p><strong>Managed service provider.</strong> Host one deployment for several customers. Tenant isolation,
+tenant-scoped uniqueness, and cross-tenant <code>404</code>s reduce the risk of mixing customer data. The
+operational tooling (probes, metrics, backups, rollback) is designed for repeated deployments.</p>
+<p><strong>Platform engineering team.</strong> Use the ticket, change, asset, and knowledge model as a base for
+internal service management. Extend modules through published interfaces or add a Kafka consumer for
+integration.</p>
+<p><strong>Regulated or privacy-sensitive organisation.</strong> Keep data on infrastructure you control, with a
+hash-chained audit trail and a security model that includes MFA, lockout, and rate limiting. Add the
+missing production controls (OIDC, WAF, PITR, secret manager) before handling real data.</p>
+<p><strong>Portfolio, teaching, or evaluation.</strong> Demonstrate a full-stack system with real security,
+concurrency, and operational concerns, not just CRUD screens. The code, ADRs, threat model, and
+rehearsal notes are all inspectable.</p>
+<h3 id="93-value-levers">9.3 Value levers</h3>
+<ul>
+<li><strong>One system of record</strong> instead of scattered email, chat, and spreadsheets.</li>
+<li><strong>Consistent prioritisation</strong> through the impact × urgency matrix.</li>
+<li><strong>Fewer SLA surprises</strong> through business-time clocks and at-risk states.</li>
+<li><strong>Accountability</strong> through assignment, lifecycle enforcement, and audit.</li>
+<li><strong>Faster onboarding</strong> through catalogue and knowledge.</li>
+<li><strong>Audit readiness</strong> through append-only, hash-chained events.</li>
+<li><strong>Lower operating cost</strong> through a single artifact and a $0 demo path.</li>
+<li><strong>Data control</strong> through self-hosting.</li>
+<li><strong>Extensibility</strong> through modular interfaces and an outbox integration path.</li>
+</ul>
+<p>These are qualitative benefits. No ROI figure is claimed because it would depend on ticket volume,
+staffing, and the process being replaced.</p>
+<hr />
+<h2 id="10-current-deployment-and-access">10. Current deployment and access</h2>
+<h3 id="101-what-is-running">10.1 What is running</h3>
+<ul>
+<li>Docker Desktop Kubernetes v1.36.1 on the workstation.</li>
+<li>Two OpsPilot API replicas and one Redis pod, all ready.</li>
+<li>PostgreSQL 16 in a disposable host container, schema at Flyway V5.</li>
+<li>LoadBalancer service exposed on <code>http://localhost</code>.</li>
+<li>Stable public HTTPS URL via Tailscale Funnel.</li>
+<li>Demo data for two tenants: <code>acme</code> and <code>globex</code>.</li>
+</ul>
+<h3 id="102-demo-accounts">10.2 Demo accounts</h3>
+<p>All demo users share the password <code>Passw0rd!</code>. The login page exposes one-click chips for the main
+accounts.</p>
+<table>
+<thead>
+<tr>
+<th>Tenant</th>
+<th>Account</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>acme</code></td>
+<td><code>admin@acme.test</code></td>
+<td>Administrator</td>
+</tr>
+<tr>
+<td><code>acme</code></td>
+<td><code>lead@acme.test</code></td>
+<td>Team lead</td>
+</tr>
+<tr>
+<td><code>acme</code></td>
+<td><code>agent@acme.test</code></td>
+<td>Agent</td>
+</tr>
+<tr>
+<td><code>acme</code></td>
+<td><code>employee@acme.test</code></td>
+<td>Employee</td>
+</tr>
+<tr>
+<td><code>acme</code></td>
+<td><code>approver@acme.test</code></td>
+<td>CAB approver</td>
+</tr>
+<tr>
+<td><code>globex</code></td>
+<td><code>admin@globex.test</code></td>
+<td>Administrator</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Warning:</strong> the public demo has shared credentials and synthetic data. Anyone with the URL can sign
+in as an administrator and change demo records. Do not load real customer data, real email
+addresses, or real credentials.</p>
+<h3 id="103-operating-the-demo">10.3 Operating the demo</h3>
+<ul>
+<li>Local URL: <code>http://localhost</code></li>
+<li>Public URL: stable <code>https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net</code> while the workstation, Docker Desktop, and
+  Tailscale are running.</li>
+<li>Start after a reboot: Docker Desktop starts at sign-in; if not, run <code>docker desktop start</code>, then
+  <code>scripts/stable-demo.ps1</code> if the public origin needs to be re-registered.</li>
+<li>Disable public access: <code>scripts/stable-demo.ps1 -Disable</code>.</li>
+<li>The Cloudflare quick-tunnel script is a fallback when Tailscale is unavailable.</li>
+<li>The demo is free; Tailscale's Personal plan is licensed for non-commercial use.</li>
+</ul>
+<h3 id="104-what-is-real-vs-rehearsal">10.4 What is real vs rehearsal</h3>
+<table>
+<thead>
+<tr>
+<th>Claim</th>
+<th>Reality</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Kubernetes deployment</td>
+<td>Real, on Docker Desktop Kubernetes</td>
+</tr>
+<tr>
+<td>Public HTTPS access</td>
+<td>Real, through Tailscale Funnel; demo-only</td>
+</tr>
+<tr>
+<td>PostgreSQL migration</td>
+<td>Real, Flyway V5</td>
+</tr>
+<tr>
+<td>MFA and tenant policy</td>
+<td>Implemented and exercised end to end</td>
+</tr>
+<tr>
+<td>Playwright browser flow</td>
+<td>Passed against the public URL</td>
+</tr>
+<tr>
+<td>Production cloud deployment</td>
+<td><strong>Not done</strong></td>
+</tr>
+<tr>
+<td>Managed PostgreSQL PITR</td>
+<td><strong>Not done</strong>; logical dump/restore rehearsed</td>
+</tr>
+<tr>
+<td>Managed Redis HA</td>
+<td><strong>Not done</strong>; single in-cluster Redis</td>
+</tr>
+<tr>
+<td>OIDC/SSO</td>
+<td><strong>Not implemented</strong></td>
+</tr>
+<tr>
+<td>WAF/bot protection</td>
+<td><strong>Not implemented</strong></td>
+</tr>
+<tr>
+<td>Real alert routing</td>
+<td><strong>Not done</strong>; local webhook rehearsal only</td>
+</tr>
+<tr>
+<td>Capacity/failover certification</td>
+<td><strong>Not done</strong>; local load rehearsal only</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="11-limitations-and-production-gaps">11. Limitations and production gaps</h2>
+<p>These are deliberate scope boundaries, documented so they are not mistaken for completed work.</p>
+<h3 id="111-product-gaps">11.1 Product gaps</h3>
+<ul>
+<li><strong>No OIDC/SSO.</strong> Local credentials only. Enterprise SSO, account linking, tenant mapping, and
+  step-up authentication are future work.</li>
+<li><strong>No attachments or email ingestion.</strong> Comments are text only; there is no malware scanning
+  because there are no attachments.</li>
+<li><strong>No full-text search engine.</strong> Ticket search is a bounded database query.</li>
+<li><strong>No custom fields or visual workflow builder.</strong> The domain model is code-defined.</li>
+<li><strong>No native mobile app.</strong> The SPA is responsive and usable on a phone, but it is not a native app.</li>
+<li><strong>Browser coverage is a smoke suite.</strong> Playwright covers the primary flow, not cross-browser or
+  accessibility regression.</li>
+</ul>
+<h3 id="112-platform-and-operations-gaps">11.2 Platform and operations gaps</h3>
+<ul>
+<li><strong>No WAF or bot protection.</strong> Put a gateway in front for internet-facing use.</li>
+<li><strong>No general API quotas.</strong> Auth endpoints are rate limited; the rest of the API is not.</li>
+<li><strong>No managed secrets vault in the current deployment.</strong> A Kubernetes secret is used locally; the
+  production manifest includes an External Secrets template.</li>
+<li><strong>No PostgreSQL PITR.</strong> A logical backup CronJob and restore procedure exist; provider PITR is a
+  production requirement.</li>
+<li><strong>No managed Redis HA.</strong> The in-cluster Redis is a single replica and non-persistent; the API
+  falls back to per-instance counters if it is unavailable.</li>
+<li><strong>No capacity or failover certification.</strong> A local 20-VU read-path rehearsal passed; that is not a
+  staging load test.</li>
+<li><strong>No external penetration test.</strong> The threat model is a lightweight STRIDE-style analysis, not a
+  formal audit.</li>
+<li><strong>No real alert receiver.</strong> Alertmanager defaults to a drop receiver; a local webhook rehearsal
+  proves wiring, not on-call integration.</li>
+<li><strong>No production cloud environment.</strong> No registry, cluster, managed database, DNS/TLS, or secret
+  manager has been provisioned.</li>
+</ul>
+<h3 id="113-security-residuals">11.3 Security residuals</h3>
+<ul>
+<li>The TOTP secret is stored on the user row and is <strong>not encrypted at rest</strong>. Protect the database
+  accordingly.</li>
+<li>A database administrator can rewrite the audit chain; anchor hashes externally for stronger
+  evidence.</li>
+<li>An XSS bug can act as the user while the tab is open, despite <code>sessionStorage</code> and React escaping.</li>
+<li>Admin compromise is total for the tenant.</li>
+<li>Tenant isolation is application-level in a shared schema; database RLS or per-tenant databases
+  would add defense in depth.</li>
+<li>Refresh-token reuse detection is only as good as the stored-hash lookup and log alarms.</li>
+</ul>
+<h3 id="114-production-blockers">11.4 Production blockers</h3>
+<p>Before handling real users or data, the following are required:</p>
+<ol>
+<li>OIDC/SSO with a real identity provider.</li>
+<li>Managed PostgreSQL with PITR and tested restore.</li>
+<li>Managed Redis with HA and authentication.</li>
+<li>Secrets from a secret manager.</li>
+<li>TLS, DNS, ingress, and WAF/bot protection.</li>
+<li>Real alert routing and an on-call escalation policy.</li>
+<li>Staging load, failover, and rollback drills.</li>
+<li>External security review/penetration test.</li>
+<li>Data retention and privacy review.</li>
+<li>Backup off-cluster copy and restore rehearsal.</li>
+</ol>
+<hr />
+<h2 id="12-roadmap">12. Roadmap</h2>
+<h3 id="p0-production-readiness">P0 — Production readiness</h3>
+<ul>
+<li>OIDC/SSO, account linking, tenant mapping, and step-up authentication.</li>
+<li>Managed PostgreSQL with PITR and a tested restore.</li>
+<li>Managed Redis HA with authentication and TLS.</li>
+<li>Secret manager integration and rotation.</li>
+<li>WAF/bot protection and edge rate limits.</li>
+<li>Real Alertmanager receiver and escalation policy.</li>
+<li>Staging-sized load, failover, and rollback drills.</li>
+<li>External penetration test and remediation.</li>
+</ul>
+<h3 id="p1-product-depth">P1 — Product depth</h3>
+<ul>
+<li>Attachments with malware scanning and storage abstraction.</li>
+<li>Email ingestion and outbound notifications.</li>
+<li>Kafka consumer with dead-letter handling and idempotent consumers.</li>
+<li>Full-text search (PostgreSQL full-text or OpenSearch).</li>
+<li>Saved views, bulk actions, and richer reporting.</li>
+<li>Custom fields and configurable workflows.</li>
+<li>Audit hash anchoring to external immutable storage.</li>
+</ul>
+<h3 id="p2-experience-and-scale">P2 — Experience and scale</h3>
+<ul>
+<li>Cross-browser and accessibility regression suites.</li>
+<li>Mobile PWA/native shell.</li>
+<li>Internationalisation.</li>
+<li>CMDB relationships and dependency views.</li>
+<li>More granular SLA pause reasons and business calendars.</li>
+<li>Multi-region and read-replica guidance.</li>
+</ul>
+<h3 id="immediate-demo-hardening-optional">Immediate demo hardening (optional)</h3>
+<ul>
+<li>Replace shared demo credentials with per-demo accounts.</li>
+<li>Hide or disable the administrator account on the public demo.</li>
+<li>Add a visitor banner explaining that the data is synthetic.</li>
+<li>Periodically reset demo data from the dump.</li>
+<li>Put a rate limit or access gate in front of the public URL.</li>
+</ul>
+<hr />
+<h2 id="13-conclusion">13. Conclusion</h2>
+<p>OpsPilot is a coherent ITSM product and a serious engineering artifact. Its value is not that it
+out-features ServiceNow or Jira Service Management; it is that it combines a realistic service
+management domain with tenant isolation, security depth, audit integrity, concurrency correctness,
+operability, and honest documentation — and it runs for $0 on a workstation.</p>
+<p>For a small team, an MSP, or a platform group that wants a self-hosted ITSM core, OpsPilot is a
+credible starting point. For an enterprise that needs a certified, globally supported suite, it is a
+reference architecture and a demonstration of how such a system should be built, not a replacement.</p>
+<p>The next step is not more demo polish. It is choosing a production target and closing the P0 gaps:
+identity, managed data services, secrets, edge protection, alerting, and staging validation.</p>
+<hr />
+<h2 id="appendix-a-representative-api-surface">Appendix A — Representative API surface</h2>
+<p>Base path: <code>/api/v1</code>. Authentication uses <code>Authorization: Bearer &lt;accessToken&gt;</code>. The refresh token is
+an <code>HttpOnly</code> cookie scoped to <code>/api/v1/auth</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Area</th>
+<th>Representative endpoints</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Auth</td>
+<td><code>POST /auth/login</code>, <code>POST /auth/refresh</code>, <code>POST /auth/logout</code>, <code>GET /auth/me</code></td>
+</tr>
+<tr>
+<td>MFA</td>
+<td><code>POST /auth/mfa/verify</code>, <code>POST /auth/mfa/enroll/start</code>, <code>POST /auth/mfa/enroll/complete</code></td>
+</tr>
+<tr>
+<td>Tickets</td>
+<td><code>GET/POST /tickets</code>, <code>POST /incidents</code>, <code>POST /service-requests</code>, <code>GET /tickets/{id}</code></td>
+</tr>
+<tr>
+<td>Ticket actions</td>
+<td><code>/assignments</code>, <code>/comments</code>, <code>/transitions</code>, <code>/resolve</code>, <code>/incidents/{id}/major-incident</code></td>
+</tr>
+<tr>
+<td>Catalogue</td>
+<td><code>GET/POST /request-catalog</code></td>
+</tr>
+<tr>
+<td>SLA</td>
+<td><code>GET/POST /sla-policies</code>, <code>PUT /sla-policies/{id}</code>, <code>GET /sla-calendars</code>, <code>GET /sla/clocks</code>, <code>GET /sla/stats</code></td>
+</tr>
+<tr>
+<td>Reports</td>
+<td><code>GET /reports/dashboard</code>, <code>GET /reports/sla</code>, <code>GET /reports/sla/export</code></td>
+</tr>
+<tr>
+<td>Assets</td>
+<td><code>GET/POST /assets</code>, <code>PATCH /assets/{id}</code>, <code>GET/POST /asset-models</code></td>
+</tr>
+<tr>
+<td>Changes</td>
+<td><code>GET/POST /changes</code>, <code>POST /changes/{id}/submit</code>, <code>/approvals</code>, <code>/implement</code></td>
+</tr>
+<tr>
+<td>Knowledge</td>
+<td><code>GET/POST /knowledge/articles</code>, <code>PUT /knowledge/articles/{id}</code>, <code>/publish</code>, <code>/archive</code>, <code>/revisions</code></td>
+</tr>
+<tr>
+<td>Audit</td>
+<td><code>GET /audit-events</code></td>
+</tr>
+<tr>
+<td>Notifications</td>
+<td><code>GET /notifications</code>, <code>GET /notifications/unread-count</code>, <code>POST /notifications/{id}/read</code></td>
+</tr>
+<tr>
+<td>Admin</td>
+<td><code>GET/POST /users</code>, <code>GET/POST /teams</code>, <code>GET/POST /teams/{id}/members</code>, <code>GET /tenant</code></td>
+</tr>
+</tbody>
+</table>
+<p>Ticket mutations support optimistic concurrency:</p>
+<pre><code class="language-http">POST /api/v1/tickets/{id}/transitions
+If-Match: &quot;3&quot;
+Content-Type: application/json
+
+{ &quot;status&quot;: &quot;IN_PROGRESS&quot;, &quot;note&quot;: &quot;Started investigation&quot; }
+</code></pre>
+<p>A stale <code>If-Match</code> returns <code>409 Conflict</code> as <code>application/problem+json</code> with <code>"code": "conflict"</code>.</p>
+<hr />
+<h2 id="appendix-b-data-model-tables">Appendix B — Data model tables</h2>
+<p><code>tenant</code>, <code>department</code>, <code>team</code>, <code>team_member</code>, <code>app_user</code>, <code>role</code>, <code>user_role</code>, <code>refresh_token</code>,
+<code>audit_event</code>, <code>notification</code>, <code>outbox_event</code>, <code>idempotency_record</code>, <code>business_calendar</code>, <code>holiday</code>,
+<code>sla_policy</code>, <code>sla_clock</code>, <code>ticket_sequence</code>, <code>ticket</code>, <code>ticket_comment</code>, <code>service_catalog_item</code>,
+<code>knowledge_article</code>, <code>article_revision</code>, <code>asset_model</code>, <code>asset</code>, <code>change_sequence</code>,
+<code>change_request</code>, <code>change_approval</code>, <code>scheduler_lease</code>, <code>mfa_recovery_code</code>, <code>mfa_challenge</code>.</p>
+<p>Every tenant-owned table carries <code>tenant_id</code>. <code>scheduler_lease</code> is the non-tenant coordination
+table.</p>
+<hr />
+<h2 id="appendix-c-glossary">Appendix C — Glossary</h2>
+<table>
+<thead>
+<tr>
+<th>Term</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>ITSM</strong></td>
+<td>IT service management: the processes and tools for delivering IT services</td>
+</tr>
+<tr>
+<td><strong>SLA</strong></td>
+<td>Service level agreement: a committed response or resolution target</td>
+</tr>
+<tr>
+<td><strong>CAB</strong></td>
+<td>Change advisory board: the group that approves changes</td>
+</tr>
+<tr>
+<td><strong>CMDB</strong></td>
+<td>Configuration management database: assets and their relationships</td>
+</tr>
+<tr>
+<td><strong>RBAC</strong></td>
+<td>Role-based access control</td>
+</tr>
+<tr>
+<td><strong>TOTP</strong></td>
+<td>Time-based one-time password, used for MFA</td>
+</tr>
+<tr>
+<td><strong>Outbox</strong></td>
+<td>A table of events written in the same transaction as a business change, then relayed</td>
+</tr>
+<tr>
+<td><strong>Idempotency</strong></td>
+<td>Safely repeating a request without applying it twice</td>
+</tr>
+<tr>
+<td><strong>Optimistic locking</strong></td>
+<td>Detecting concurrent updates with a version/ETag check</td>
+</tr>
+<tr>
+<td><strong>PITR</strong></td>
+<td>Point-in-time recovery for a database</td>
+</tr>
+<tr>
+<td><strong>WAF</strong></td>
+<td>Web application firewall</td>
+</tr>
+<tr>
+<td><strong>OIDC</strong></td>
+<td>OpenID Connect, an identity federation protocol</td>
+</tr>
+<tr>
+<td><strong>SLO</strong></td>
+<td>Service level objective: an internal reliability target</td>
+</tr>
+<tr>
+<td><strong>HPA / PDB</strong></td>
+<td>Kubernetes horizontal pod autoscaler / pod disruption budget</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<h2 id="appendix-d-evidence-and-useful-commands">Appendix D — Evidence and useful commands</h2>
+<pre><code class="language-powershell"># Local status
+kubectl -n opspilot get pods
+curl.exe -s http://localhost/actuator/health
+
+# Public status (stable demo)
+curl.exe -s https://&lt;machine&gt;.&lt;tailnet&gt;.ts.net/actuator/health
+
+# Backend tests
+. .\scripts\env.ps1
+mvn -B test
+
+# Browser smoke
+cd apps\web
+$env:OPSPILOT_BASE_URL='http://localhost'
+npx playwright test
+
+# Start/refresh the stable public demo
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stable-demo.ps1
+
+# Disable the public demo
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stable-demo.ps1 -Disable
+</code></pre>
+<hr />
+<h2 id="appendix-e-repository-map">Appendix E — Repository map</h2>
+<pre><code>pom.xml                        Maven reactor
+apps/
+  api/                         Spring Boot composition root, Flyway, seed
+  web/                         React SPA, Vite, Playwright smoke
+modules/
+  common/ organization/ identity/ audit/ notification/
+  sla/ ticketing/ knowledge/ assets/
+docs/
+  architecture.md  api.md  runbook.md  rehearsals.md  public-demo.md
+  adr/                           Architecture decision records
+  security/threat-model.md
+platform/
+  docker/                        Dockerfile + compose
+  k8s/                           Deployment, Redis, ingress, HPA, PDB, network policy
+  observability/                 Prometheus, Alertmanager, Grafana, SLO rules
+  loadtest/                      k6 authenticated read-path test
+scripts/
+  bootstrap-toolchain.ps1  env.ps1  build-all.ps1
+  production-preflight.ps1  pin-image.ps1  rollback.ps1
+  public-demo.ps1  stable-demo.ps1
+.github/workflows/ci.yml        Build, test, browser smoke, scan, compose verification
+</code></pre>
+<hr />
+<p><em>Report prepared from the repository at commit <code>69c6716</code>, the project documentation, and the
+verified local deployment on 9 December 2026. Code metrics are counts from the current working
+tree and will change as the project evolves.</em></p></main>
+</body>
+</html>

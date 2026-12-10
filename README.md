@@ -388,6 +388,7 @@ modules/
   common/ organization/ identity/ audit/ notification/ sla/ ticketing/ knowledge/ assets/
 docs/
   architecture.md
+  project-report.md              Project report (Markdown; HTML/PDF alongside)
   adr/                         Architecture decision records
   security/threat-model.md
   runbook.md
@@ -487,6 +488,7 @@ receiver, and staging test environment.
 
 ## Further documentation
 
+- [Project report](docs/project-report.md) · [HTML](docs/project-report.html) · [PDF](docs/project-report.pdf)
 - [Architecture and request flow](docs/architecture.md)
 - [API guide](docs/api.md)
 - [Threat model](docs/security/threat-model.md)
