@@ -18,7 +18,7 @@ COPY --from=web /workspace/apps/web/dist/ /workspace/apps/api/src/main/resources
 RUN mvn -B -DskipTests package
 
 # ---- Runtime ------------------------------------------------------------ #
-FROM eclipse-temurin:21-jre-alpine
+FROM eclipse-temurin:25-jre-alpine
 RUN apk upgrade --no-cache \
     && apk add --no-cache curl \
     && addgroup -S opspilot \
