@@ -18,8 +18,28 @@ notifications, and a hash-chained audit trail.
 
 ---
 
+## Download
+
+Download the latest release from
+**[GitHub Releases](https://github.com/bharath609/OpsPilot/releases/latest)** — either the
+recommended zip bundle or the standalone runnable jar — then:
+
+```bash
+java -jar opspilot.jar
+```
+
+Java 21 or newer is required. The jar embeds the React UI and starts with an embedded H2 database
+and demo data at <http://localhost:8080>, so there is nothing else to install for a first run.
+See [docs/download.md](docs/download.md) for checksum verification, configuration, upgrades, and
+the PostgreSQL, Docker, and Kubernetes paths.
+
+OpsPilot is released under the [MIT License](LICENSE).
+
+---
+
 ## Contents
 
+- [Download](#download)
 - [What works today](#what-works-today)
 - [Architecture](#architecture)
 - [Tech stack](#tech-stack)
@@ -164,7 +184,7 @@ with the exact stop command if `logs/api.pid` points to a live process.
 ```powershell
 # Windows PowerShell, from the repository root
 .\scripts\build-all.ps1
-java -jar apps\api\target\opspilot-api-0.1.0-SNAPSHOT.jar
+java -jar apps\api\target\opspilot-api-0.1.0.jar
 ```
 
 ```bash
@@ -173,7 +193,7 @@ cd apps/web && npm ci && npm run build && cd ../..
 mkdir -p apps/api/src/main/resources/static
 cp -r apps/web/dist/* apps/api/src/main/resources/static/
 mvn -B -DskipTests package
-java -jar apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar
+java -jar apps/api/target/opspilot-api-0.1.0.jar
 ```
 
 Open <http://localhost:8080>. On first start Flyway creates the schema and the demo seeder
@@ -185,7 +205,7 @@ articles. The H2 file database lives under `./data/opspilot`.
 ```powershell
 . .\scripts\env.ps1
 mvn -B -DskipTests package
-java -jar apps\api\target\opspilot-api-0.1.0-SNAPSHOT.jar
+java -jar apps\api\target\opspilot-api-0.1.0.jar
 ```
 
 Swagger UI: <http://localhost:8080/swagger-ui.html> · OpenAPI JSON: `/v3/api-docs`
@@ -388,6 +408,7 @@ modules/
   common/ organization/ identity/ audit/ notification/ sla/ ticketing/ knowledge/ assets/
 docs/
   architecture.md
+  download.md                   Public download and first-run guide
   project-report.md              Project report (Markdown; HTML/PDF alongside)
   adr/                         Architecture decision records
   security/threat-model.md
@@ -488,6 +509,7 @@ receiver, and staging test environment.
 
 ## Further documentation
 
+- [Download and run](docs/download.md)
 - [Project report](docs/project-report.md) · [HTML](docs/project-report.html) · [PDF](docs/project-report.pdf)
 - [Architecture and request flow](docs/architecture.md)
 - [API guide](docs/api.md)

@@ -71,7 +71,7 @@ jobs:
           OPSPILOT_COOKIE_SECURE: "false"
         run: |
           set -euo pipefail
-          java -jar ../../apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar > /tmp/opspilot.log 2>&1 &
+          java -jar ../../apps/api/target/opspilot-api-0.1.0.jar > /tmp/opspilot.log 2>&1 &
           API_PID=$!
           trap 'kill "$API_PID" 2>/dev/null || true' EXIT
           ready=false

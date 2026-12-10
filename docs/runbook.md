@@ -22,7 +22,7 @@ and alert rules are in `platform/observability`; Kubernetes manifests are in `pl
 # start with the portable JDK, not whatever `java` is on PATH
 . .\scripts\env.ps1
 $java = Join-Path $env:JAVA_HOME 'bin\java.exe'
-$p = Start-Process $java -ArgumentList '-jar','apps\api\target\opspilot-api-0.1.0-SNAPSHOT.jar' `
+$p = Start-Process $java -ArgumentList '-jar','apps\api\target\opspilot-api-0.1.0.jar' `
   -RedirectStandardOutput '.\logs\api.out.log' -RedirectStandardError '.\logs\api.err.log' `
   -PassThru -WindowStyle Hidden
 $p.Id | Set-Content '.\logs\api.pid'

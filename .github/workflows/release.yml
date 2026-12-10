@@ -1,0 +1,77 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish downloadable release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: apps/web/package-lock.json
+
+      - name: Build SPA
+        working-directory: apps/web
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Embed SPA in API resources
+        run: |
+          rm -rf apps/api/src/main/resources/static
+          mkdir -p apps/api/src/main/resources/static
+          cp -r apps/web/dist/. apps/api/src/main/resources/static/
+
+      - name: Test and package
+        run: mvn -B verify
+
+      - name: Assemble release assets
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          JAR="apps/api/target/opspilot-api-${VERSION}.jar"
+          test -f "$JAR"
+
+          STAGE="opspilot-${VERSION}"
+          rm -rf release
+          mkdir -p "release/${STAGE}/docs"
+          cp "$JAR" "release/${STAGE}/opspilot.jar"
+          cp LICENSE README.md "release/${STAGE}/"
+          cp docs/download.md "release/${STAGE}/RUNNING.md"
+          cp docs/project-report.pdf "release/${STAGE}/docs/"
+
+          (cd "release/${STAGE}" && zip -qr "../opspilot-${VERSION}.zip" .)
+          cp "$JAR" "release/opspilot-${VERSION}.jar"
+          (cd release && sha256sum "opspilot-${VERSION}.jar" "opspilot-${VERSION}.zip" > SHA256SUMS)
+          ls -lh release
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: OpsPilot ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            release/opspilot-*.zip
+            release/opspilot-*.jar
+            release/SHA256SUMS

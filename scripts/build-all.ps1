@@ -38,4 +38,4 @@ try {
     Pop-Location
 }
 
-Write-Host "Built apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar with the embedded SPA."
+Write-Host "Built apps/api/target/opspilot-api-0.1.0.jar with the embedded SPA."

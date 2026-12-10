@@ -4,7 +4,7 @@
   <parent>
     <groupId>com.opspilot</groupId>
     <artifactId>opspilot-parent</artifactId>
-    <version>0.1.0-SNAPSHOT</version>
+    <version>0.1.0</version>
     <relativePath>../../pom.xml</relativePath>
   </parent>
   <artifactId>opspilot-organization</artifactId>
