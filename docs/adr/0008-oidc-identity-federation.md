@@ -1,0 +1,88 @@
+# ADR 0008 — OIDC identity federation
+
+- **Status:** Proposed
+- **Date:** 2026-12-10
+- **Deciders:** OpsPilot engineering
+- **Related:** production-readiness WS1
+
+## Context
+
+OpsPilot currently authenticates users against local credentials: Argon2id password hashes,
+account lockout, optional TOTP MFA, and tenant-wide MFA enforcement. That is sufficient for a
+self-hosted demo and for organisations that want a local identity store, but it is a production
+blocker for buyers who require enterprise SSO, central deprovisioning, conditional access, and
+audit of authentication events in their own identity provider.
+
+The application is multi-tenant and stateless: the API issues short-lived JWTs and rotating refresh
+tokens, and does not rely on an HTTP session for API authorization. Any federation design must
+preserve that model and must not turn the SPA into the holder of IdP tokens.
+
+## Decision
+
+Implement **OpenID Connect authorization-code flow with PKCE** as an optional authentication
+method. OpsPilot remains the issuer of its own access and refresh tokens; the identity provider
+authenticates the human and returns an ID token, and OpsPilot then performs its normal session
+issuance.
+
+Key rules:
+
+1. **Provider-agnostic.** Configuration is driven by an issuer URL, client id, client secret,
+   scopes, and claim mappings. Keycloak is the local development and test provider; Entra ID, Okta,
+   and Google Workspace are documented production options.
+2. **State, nonce, and PKCE are mandatory.** A short-lived `oidc_login_state` record stores the
+   hashed state, hashed nonce, hashed PKCE verifier, tenant hint, and expiry. The callback accepts
+   each value once and rejects replay, mismatch, and expiry.
+3. **Identity is `(issuer, subject)`.** An `external_identity` row links the pair to a tenant user.
+   Email is an attribute, not an identifier. **Email alone never links or merges accounts.**
+4. **Tenant mapping is explicit.** A tenant is chosen before the redirect and is re-checked at the
+   callback. The ID token must carry the expected tenant claim or match a configured domain rule;
+   otherwise the login is rejected.
+5. **Provisioning is policy.** Per tenant: `DISABLED`, `LINK_ONLY` (an administrator must link the
+   account), or `AUTO_PROVISION` with a configured default role. The default is `LINK_ONLY`.
+6. **No IdP tokens in the browser URL.** The callback redirects to the SPA with a single-use,
+   short-lived exchange code. The SPA exchanges it for the normal OpsPilot access token and
+   refresh cookie.
+7. **Password login remains until SSO is proven.** A tenant may disable local passwords only after
+   at least one administrator has a verified federated identity and a successful test login.
+8. **Audit everything.** Start, success, failure, link, unlink, auto-provision, and policy changes
+   are audit events with the issuer and subject (never the raw tokens).
+
+## Alternatives considered
+
+- **SAML 2.0.** Still common in large enterprises, but the implementation and XML security surface
+  are larger. OIDC covers the target providers; a SAML bridge can be added at the IdP if needed.
+- **Pass-through IdP access tokens.** Simpler in some architectures, but it couples API
+  authorization to provider token lifetimes, claims, and revocation, and complicates tenant roles.
+  OpsPilot keeps its own authorization model.
+- **Social login (Google/GitHub) as the primary path.** Useful for a demo, unsuitable for
+  enterprise tenant administration. It can be added later as an additional provider.
+- **Implicit flow.** Rejected: tokens in URLs and no PKCE.
+- **Auto-link by verified email.** Rejected: email ownership can change, and a malicious IdP or
+  misconfiguration could take over an existing local account.
+
+## Consequences
+
+**Positive**
+
+- Enterprise SSO, central deprovisioning, and IdP-side MFA/conditional access become available.
+- Tenant identity remains authoritative in OpsPilot; authorization does not depend on IdP claims.
+- The existing JWT, refresh-rotation, CSRF, and audit controls are reused unchanged.
+- Keycloak provides a free, local, reproducible integration target.
+
+**Negative / trade-offs**
+
+- More configuration and failure modes: discovery, clock skew, key rotation, claim drift.
+- A new table and cleanup job for expired login state.
+- Account linking needs an administrative workflow and clear recovery guidance.
+- Provider-specific claim quirks require documentation and tests.
+- SSO does not remove the need for local break-glass administration.
+
+## Acceptance
+
+- A user with no local password signs in through Keycloak and receives an OpsPilot session in the
+  correct tenant with the configured role.
+- Replayed state, wrong nonce, wrong issuer, expired state, unverified email, and cross-tenant
+  subject are rejected and audited.
+- Disabling SSO for a tenant immediately blocks new federated logins without affecting existing
+  refresh tokens.
+- The flow is covered by automated tests and a recorded local walkthrough.

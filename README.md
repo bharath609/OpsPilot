@@ -409,11 +409,13 @@ modules/
 docs/
   architecture.md
   download.md                   Public download and first-run guide
+  production-readiness.md       Production workstreams, milestones, evidence
   project-report.md              Project report (Markdown; HTML/PDF alongside)
   adr/                         Architecture decision records
   security/threat-model.md
   runbook.md
 platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
+platform/keycloak/             Local OIDC provider for SSO development
 platform/observability/        Prometheus, Alertmanager, alert + SLO rules, Grafana dashboard
 platform/k8s/                  Deployment, Redis, ingress, autoscaling, network policy
 platform/loadtest/             k6 authenticated read-path load test
@@ -510,6 +512,8 @@ receiver, and staging test environment.
 ## Further documentation
 
 - [Download and run](docs/download.md)
+- [Production readiness plan](docs/production-readiness.md)
+- [Local Keycloak for SSO development](platform/keycloak/README.md)
 - [Project report](docs/project-report.md) · [HTML](docs/project-report.html) · [PDF](docs/project-report.pdf)
 - [Architecture and request flow](docs/architecture.md)
 - [API guide](docs/api.md)
@@ -522,4 +526,5 @@ receiver, and staging test environment.
   [token strategy](docs/adr/0004-access-and-refresh-tokens.md) ·
   [production baseline](docs/adr/0005-production-baseline.md) ·
   [deployment baseline](docs/adr/0006-production-deployment-baseline.md) ·
-  [scheduler lease](docs/adr/0007-scheduler-lease.md)
+  [scheduler lease](docs/adr/0007-scheduler-lease.md) ·
+  [OIDC federation](docs/adr/0008-oidc-identity-federation.md)

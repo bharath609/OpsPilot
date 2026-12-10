@@ -1,0 +1,102 @@
+{
+  "realm": "opspilot",
+  "displayName": "OpsPilot",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "loginWithEmailAllowed": true,
+  "duplicateEmailsAllowed": false,
+  "resetPasswordAllowed": false,
+  "editUsernameAllowed": false,
+  "bruteForceProtected": true,
+  "roles": {
+    "realm": [
+      { "name": "ADMIN" },
+      { "name": "LEAD" },
+      { "name": "AGENT" },
+      { "name": "EMPLOYEE" },
+      { "name": "APPROVER" }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "opspilot-api",
+      "name": "OpsPilot API",
+      "description": "Confidential OIDC client used by the OpsPilot API for the authorization-code flow.",
+      "enabled": true,
+      "protocol": "openid-connect",
+      "publicClient": false,
+      "secret": "dev-only-opspilot-oidc-secret",
+      "standardFlowEnabled": true,
+      "implicitFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": false,
+      "redirectUris": [
+        "http://localhost:8080/api/v1/auth/oidc/callback"
+      ],
+      "webOrigins": [
+        "http://localhost:8080"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:8080/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "tenant",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "consentRequired": false,
+          "config": {
+            "user.attribute": "tenant",
+            "claim.name": "tenant",
+            "jsonType.label": "String",
+            "id.token.claim": "true",
+            "access.token.claim": "true",
+            "userinfo.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "admin@acme.test",
+      "enabled": true,
+      "email": "admin@acme.test",
+      "emailVerified": true,
+      "firstName": "Avery",
+      "lastName": "Admin",
+      "attributes": {
+        "tenant": ["acme"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Passw0rd!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["ADMIN"]
+    },
+    {
+      "username": "admin@globex.test",
+      "enabled": true,
+      "email": "admin@globex.test",
+      "emailVerified": true,
+      "firstName": "Gus",
+      "lastName": "Admin",
+      "attributes": {
+        "tenant": ["globex"]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "Passw0rd!",
+          "temporary": false
+        }
+      ],
+      "realmRoles": ["ADMIN"]
+    }
+  ]
+}

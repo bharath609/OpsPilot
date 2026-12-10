@@ -1,0 +1,20 @@
+name: opspilot-keycloak
+
+# Local-only identity provider for developing OIDC/SSO (production-readiness WS1).
+# Never expose this stack to the internet. See README.md in this directory.
+services:
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    command:
+      - start-dev
+      - --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:-admin}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:-change-me}
+      KC_HEALTH_ENABLED: "true"
+      KC_METRICS_ENABLED: "true"
+    ports:
+      - "${KEYCLOAK_PORT:-8081}:8080"
+    volumes:
+      - ./realm-opspilot.json:/opt/keycloak/data/import/realm-opspilot.json:ro
+    restart: unless-stopped
