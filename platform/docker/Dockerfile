@@ -24,7 +24,7 @@ RUN apk upgrade --no-cache \
     && addgroup -S opspilot \
     && adduser -S opspilot -G opspilot
 WORKDIR /app
-COPY --from=build /workspace/apps/api/target/opspilot-api-0.1.0-SNAPSHOT.jar app.jar
+COPY --from=build /workspace/apps/api/target/opspilot-api-*.jar app.jar
 USER opspilot
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=5 \
