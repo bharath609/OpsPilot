@@ -58,14 +58,34 @@ The next `up` re-imports the realm from `realm-opspilot.json`.
 
 ## Integration status
 
-The API does **not** accept OIDC logins yet. The current increment provides the decision record and
-a reproducible provider so the application flow, tests, and provider checklist can be developed
-against a real authorization server. When the API endpoints land, they will use:
+The API implements the authorization-code + PKCE flow against this realm. It uses discovery, the
+provider JWKS, the `tenant` ID-token claim, and the `(issuer, subject)` pair for account linking, and
+issues its own access and refresh tokens after federation. The flow is covered by
+`OidcFlowIntegrationTest` (mock provider) and by the recorded walkthrough in
+[`docs/evidence/ws1-oidc-walkthrough.md`](../../docs/evidence/ws1-oidc-walkthrough.md), which drives
+this Keycloak realm end to end.
 
-- authorization code + PKCE (`S256`),
-- the `tenant` ID-token claim for tenant mapping,
-- `(issuer, subject)` for account linking,
-- OpsPilot-issued access and refresh tokens after federation.
+To run the walkthrough against a freshly built jar:
+
+```powershell
+$env:OPSPILOT_DB_URL = "jdbc:h2:mem:oidcwalk;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DB_CLOSE_DELAY=-1"
+$env:OPSPILOT_OIDC_ENABLED = "true"
+$env:OPSPILOT_OIDC_ISSUER = "http://127.0.0.1:8081/realms/opspilot"
+$env:OPSPILOT_OIDC_CLIENT_ID = "opspilot-api"
+$env:OPSPILOT_OIDC_CLIENT_SECRET = "dev-only-opspilot-oidc-secret"
+$env:OPSPILOT_OIDC_REDIRECT_URI = "http://localhost:8080/api/v1/auth/oidc/callback"
+java -jar apps/api/target/opspilot-api-0.1.0.jar
+```
+
+Then, in another shell:
+
+```powershell
+python scripts/oidc-walkthrough.py --mode LINK_ONLY
+```
+
+The script signs in with the password, links `admin@acme.test` to the provider identity through the
+authenticated link flow, switches `acme` to the requested federated mode, follows the Keycloak login
+form, exchanges the single-use code, and verifies `/auth/me` and the audit trail.
 
 ## Production notes
 

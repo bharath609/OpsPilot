@@ -284,6 +284,17 @@ Environment variables override `application.yml`:
 | `OPSPILOT_LOGIN_RATE_LIMIT` | `10` | Login requests per minute per client source |
 | `OPSPILOT_REFRESH_RATE_LIMIT` | `30` | Refresh requests per minute per client source |
 | `OPSPILOT_MFA_RATE_LIMIT` | `10` | MFA verification requests per minute per client source |
+| `OPSPILOT_OIDC_RATE_LIMIT` | `20` | OIDC start and exchange requests per minute per client source |
+| `OPSPILOT_OIDC_ENABLED` | `false` | Enable OpenID Connect federation |
+| `OPSPILOT_OIDC_ISSUER` | empty | Provider issuer URL, for example `https://idp.example.com/realms/opspilot` |
+| `OPSPILOT_OIDC_CLIENT_ID` / `OPSPILOT_OIDC_CLIENT_SECRET` | empty | Confidential client registered with the provider |
+| `OPSPILOT_OIDC_REDIRECT_URI` | `http://localhost:8080/api/v1/auth/oidc/callback` | Exact callback registered with the provider |
+| `OPSPILOT_OIDC_PROVIDER_NAME` | `Single sign-on` | Label shown on the sign-in page |
+| `OPSPILOT_OIDC_TENANT_CLAIM` | `tenant` | ID-token claim that carries the tenant slug |
+| `OPSPILOT_OIDC_REQUIRE_VERIFIED_EMAIL` | `true` | Reject ID tokens with an unverified email |
+| `OPSPILOT_OIDC_STATE_TTL` / `OPSPILOT_OIDC_EXCHANGE_TTL` | `PT5M` / `PT2M` | Authorization-request and exchange-code lifetimes |
+| `OPSPILOT_OIDC_POST_LOGIN_REDIRECT` / `OPSPILOT_OIDC_POST_LINK_REDIRECT` | `/login` / `/security` | SPA landing paths after sign-in and after account linking |
+| `OPSPILOT_OIDC_METADATA_CACHE` / `OPSPILOT_OIDC_CLOCK_SKEW` | `PT10M` / `PT60S` | Discovery/JWKS cache and token clock leeway |
 | `OPSPILOT_MFA_ISSUER` | `OpsPilot` | Label shown by authenticator apps |
 | `OPSPILOT_MFA_CHALLENGE_TTL` | `PT5M` | Lifetime of a pending MFA login challenge |
 | `OPSPILOT_MFA_RECOVERY_CODES` | `10` | Recovery codes issued per enrollment (1–20) |
@@ -308,6 +319,56 @@ to `${OTEL_EXPORTER_OTLP_ENDPOINT}`; both are opt-in so local runs stay quiet. I
 
 When `OPSPILOT_RATE_LIMIT_STORE=redis`, the limiter degrades to local counters if Redis becomes
 unreachable and increments `opspilot_auth_rate_limit_redis_failures_total`.
+
+### Single sign-on (OIDC)
+
+OpsPilot supports the OpenID Connect authorization-code flow with PKCE (`S256`). It remains the
+issuer of its own access and refresh tokens; the provider only proves who the human is. The browser
+is redirected with `state` and `nonce`, the API verifies the ID token signature, issuer, audience,
+nonce, validity window, and the tenant claim, and then redirects to the SPA with a single-use code.
+The SPA exchanges that code for an OpsPilot session, so no token or provider code sits in a URL.
+
+Per-tenant modes, set under **Administration → Tenant**:
+
+| Mode | Behaviour |
+| --- | --- |
+| `DISABLED` | No federated sign-in is offered (default). |
+| `LINK_ONLY` | Only identities already linked to a tenant user may sign in. |
+| `AUTO_PROVISION` | An unknown identity is created with the tenant default role. |
+
+Identity is the `(issuer, subject)` pair. Email is descriptive metadata and never links or merges
+accounts by itself. `AUTO_PROVISION` creates a new account for an unseen identity; if a local account
+already uses the asserted email, the sign-in is rejected with `link_required` instead of being
+merged into it.
+
+An existing account is linked deliberately: enable `LINK_ONLY` or `AUTO_PROVISION` for the tenant,
+sign in with the password, open **Security**, and use **Link with single sign-on**. The API records
+the `(issuer, subject)` pair against the signed-in user, so control of the local account is proven
+first. Password login stays available until an administrator disables it; that is only allowed after
+an administrator has completed a federated sign-in, so a provider outage cannot lock everyone out.
+
+Local test provider (development only):
+
+```powershell
+docker compose -f platform/keycloak/compose.yaml up -d
+$env:OPSPILOT_OIDC_ENABLED = "true"
+$env:OPSPILOT_OIDC_ISSUER = "http://localhost:8081/realms/opspilot"
+$env:OPSPILOT_OIDC_CLIENT_ID = "opspilot-api"
+$env:OPSPILOT_OIDC_CLIENT_SECRET = "dev-only-opspilot-oidc-secret"
+java -jar opspilot.jar
+```
+
+Then, in another shell, run the recorded walkthrough:
+
+```powershell
+python scripts/oidc-walkthrough.py --mode LINK_ONLY
+```
+
+It signs in with the demo password, links the account through Keycloak, switches the tenant to
+`LINK_ONLY`, signs in through the provider, exchanges the single-use code, and verifies `/auth/me`
+and the audit trail. See `platform/keycloak/README.md` for the full fixture and
+`docs/oidc-provider-checklist.md` for Entra ID, Okta, and Google Workspace guidance (that guidance
+is not a completed production integration).
 
 ---
 

@@ -26,7 +26,7 @@ satisfied from this workstation.
 
 | # | Workstream | Outcome | Status |
 | --- | --- | --- | --- |
-| WS1 | Identity federation | OIDC/SSO login, account linking, tenant mapping, admin controls | **In progress** — ADR added; local Keycloak realm verified (discovery, PKCE S256, tenant claim); application flow next |
+| WS1 | Identity federation | OIDC/SSO login, account linking, tenant mapping, admin controls | **In progress** — flow implemented and tested; live Keycloak walkthrough recorded; provider guidance documented; production IdP outstanding |
 | WS2 | Edge protection | WAF, bot mitigation, TLS termination, request quotas | Planned |
 | WS3 | Data durability | PostgreSQL PITR, Redis HA, tested restore | Planned |
 | WS4 | Secrets management | External secret store, rotation, no secrets in Git | Planned |
@@ -54,13 +54,22 @@ Exit criteria:
 
 Exit criteria:
 
-- [ ] OIDC authorization-code + PKCE login against a standards-compliant provider.
-- [ ] Account linking by `(issuer, subject)`; no implicit email linking.
-- [ ] Tenant mapping from a verified claim or configured domain.
-- [ ] Admin can disable local passwords for a tenant after SSO is proven.
+- [x] OIDC authorization-code + PKCE login against a standards-compliant provider (local Keycloak;
+      evidence in [`evidence/ws1-oidc-walkthrough.md`](evidence/ws1-oidc-walkthrough.md)).
+- [x] Account linking by `(issuer, subject)`; no implicit email linking
+      (`OidcFlowIntegrationTest`, `autoProvisionNeverClaimsAnExistingLocalAccount`).
+- [x] Tenant mapping from a verified `tenant` ID-token claim equal to the tenant slug.
+- [ ] Domain-based tenant mapping for providers that cannot emit a custom claim
+      (for example Google Workspace's hosted-domain claim).
+- [x] Admin can disable local passwords for a tenant after SSO is proven
+      (`disablingPasswordsRequiresALinkedAdministrator`).
 - [ ] Step-up authentication for sensitive admin actions.
 - [ ] WAF/edge proxy in front of the app with rate limits, body limits, and TLS.
 - [ ] ZAP baseline scan with no high findings.
+
+Production identity provider onboarding (a customer-owned Entra ID, Okta, or Google Workspace
+tenant), an external authentication review, and a tested break-glass runbook remain external
+prerequisites. Nothing above claims those are done.
 
 ### M3 — Durable data and operations
 
@@ -90,22 +99,42 @@ Decision: standard OpenID Connect authorization-code flow with PKCE. OpsPilot re
 issuer for its own API; the IdP authenticates the human, and OpsPilot issues its existing access
 and refresh tokens after federation.
 
-Plan:
+Implemented:
 
-1. **Local IdP** — Keycloak with an `opspilot` realm and a confidential client. Added under
-   `platform/keycloak/`.
+1. **Local IdP** — Keycloak with an `opspilot` realm, confidential client, PKCE `S256`, tenant
+   attributes, and an `ADMIN` realm role. Under `platform/keycloak/`.
 2. **Schema** — `external_identity` links `(issuer, subject)` to a tenant user; `oidc_login_state`
-   stores short-lived state, nonce, and PKCE verifier hashes.
-3. **Endpoints** — `GET /api/v1/auth/oidc/start`, `GET /api/v1/auth/oidc/callback`, and a one-time
-   code exchange so the SPA never receives tokens in a URL.
-4. **Provisioning** — configurable per tenant: link-only, auto-provision with a default role, or
-   disabled. Email is never sufficient to link an existing account.
-5. **Policy** — tenant admins can require SSO and disable password login once at least one admin
-   has a verified federated identity.
-6. **Tests** — mock OIDC discovery/token/JWKS server; state replay, nonce mismatch, wrong issuer,
-   unverified email, cross-tenant subject, and disabled-tenant cases.
-7. **Evidence** — end-to-end login through Keycloak locally, then a documented provider checklist
-   for Entra ID, Okta, and Google Workspace.
+   stores hashed state, nonce, and browser binding plus the PKCE verifier; `oidc_exchange_code`
+   carries the single-use SPA hand-off. `V6__oidc_identity.sql`.
+3. **Endpoints** — `GET /api/v1/auth/oidc/start`, `GET /api/v1/auth/oidc/callback`,
+   `POST /api/v1/auth/oidc/exchange`, `POST /api/v1/auth/oidc/link/start`, and
+   `GET /api/v1/auth/oidc/config`. The SPA never receives provider tokens or OpsPilot tokens in a
+   URL.
+4. **Provisioning** — per tenant `DISABLED` (default), `LINK_ONLY`, or `AUTO_PROVISION` with a
+   default role. `AUTO_PROVISION` creates accounts but never claims an existing account whose email
+   matches; the owner must link explicitly from the Security page while authenticated. Email alone
+   never links or merges accounts.
+5. **Policy** — administrators set the mode, default role, and password-login switch at
+   `PUT /api/v1/tenant/sso-policy`. Disabling passwords is refused until an administrator has
+   completed a federated sign-in, and the change is audited.
+6. **Tests** — mock discovery/token/JWKS provider. `OidcFlowIntegrationTest` covers auto-provision,
+   state and exchange replay, nonce mismatch, tenant mismatch, unverified email, unsigned tokens,
+   `LINK_ONLY`, explicit linking, no email-claim linking, and the password-lockout guard.
+7. **Evidence** — live Keycloak walkthrough recorded in
+   [`evidence/ws1-oidc-walkthrough.md`](evidence/ws1-oidc-walkthrough.md), showing password sign-in,
+   account linking, a `LINK_ONLY` federated login, `/auth/me`, audit events, and session cookies.
+8. **Provider guidance** — [`oidc-provider-checklist.md`](oidc-provider-checklist.md) lists the
+   requirements and setup steps for Entra ID, Okta, and Google Workspace, and records the gap for
+   providers that cannot emit a custom tenant claim. Guidance only; no production provider is
+   connected.
+
+Remaining in WS1:
+
+- [ ] Domain-based tenant mapping for providers that cannot emit a custom claim.
+- [ ] Administrator workflow to unlink an identity and audit it.
+- [ ] Break-glass administrator runbook and a drill with the provider offline.
+- [ ] Step-up authentication for sensitive tenant and identity-policy changes (tracked in M2).
+- [ ] Production identity provider onboarding, which requires a customer-owned tenant.
 
 Acceptance test: a user with no local password signs in through Keycloak, lands in the correct
 tenant with the configured role, receives an OpsPilot access token, and appears in the audit trail.

@@ -1,7 +1,7 @@
 # ADR 0008 — OIDC identity federation
 
-- **Status:** Proposed
-- **Date:** 2026-12-10
+- **Status:** Accepted
+- **Date:** 2026-12-10 · updated 2026-12-11
 - **Deciders:** OpsPilot engineering
 - **Related:** production-readiness WS1
 
@@ -35,10 +35,15 @@ Key rules:
 3. **Identity is `(issuer, subject)`.** An `external_identity` row links the pair to a tenant user.
    Email is an attribute, not an identifier. **Email alone never links or merges accounts.**
 4. **Tenant mapping is explicit.** A tenant is chosen before the redirect and is re-checked at the
-   callback. The ID token must carry the expected tenant claim or match a configured domain rule;
-   otherwise the login is rejected.
+   callback. The ID token must carry a `tenant` claim whose value equals the tenant slug that
+   started the flow; otherwise the login is rejected. Domain-based mapping is not implemented; a
+   provider that cannot emit a custom claim needs a broker or the mapping work listed below.
 5. **Provisioning is policy.** Per tenant: `DISABLED`, `LINK_ONLY` (an administrator must link the
-   account), or `AUTO_PROVISION` with a configured default role. The default is `LINK_ONLY`.
+   account), or `AUTO_PROVISION` with a configured default role. The default is `DISABLED`.
+   `AUTO_PROVISION` creates a new account for an unseen `(issuer, subject)` pair. If a local
+   account already uses the asserted email, the login is rejected with `link_required` instead of
+   being merged into that account. Linking is an explicit action taken by an authenticated user
+   from the Security page, so control of the local account is proven with its password.
 6. **No IdP tokens in the browser URL.** The callback redirects to the SPA with a single-use,
    short-lived exchange code. The SPA exchanges it for the normal OpsPilot access token and
    refresh cookie.
@@ -86,3 +91,16 @@ Key rules:
 - Disabling SSO for a tenant immediately blocks new federated logins without affecting existing
   refresh tokens.
 - The flow is covered by automated tests and a recorded local walkthrough.
+
+## Evidence
+
+- `OidcFlowIntegrationTest` — 9 end-to-end tests against a mock provider covering auto-provision,
+  state and exchange-code replay, nonce mismatch, tenant mismatch, unverified email, unsigned
+  tokens, `LINK_ONLY`, explicit linking, the no-email-claim rule, and the password-lockout guard.
+- `docs/evidence/ws1-oidc-walkthrough.md` — recorded walkthrough against a live Keycloak realm:
+  password sign-in, authenticated linking, `LINK_ONLY` federation, `/auth/me`, audit events, and
+  session cookies.
+- `platform/keycloak/` — reproducible local realm with tenant attributes and PKCE `S256`.
+
+This evidence is local and test-based. A production identity provider, customer-owned tenant, and
+external authentication review remain external prerequisites.
