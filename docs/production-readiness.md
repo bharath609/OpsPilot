@@ -61,6 +61,8 @@ Exit criteria:
 - [x] Self-service unlink with an audit event and a last-federated-administrator guard
       (`linkedIdentitiesCanBeListedAndUnlinked`,
       `unlinkingTheLastFederatedAdministratorIsRefusedWhenPasswordsAreOff`).
+- [x] Break-glass runbook for a provider outage with a recorded drill
+      ([`evidence/ws1-break-glass-drill.md`](evidence/ws1-break-glass-drill.md)).
 - [x] Tenant mapping from a verified `tenant` ID-token claim equal to the tenant slug.
 - [ ] Domain-based tenant mapping for providers that cannot emit a custom claim
       (for example Google Workspace's hosted-domain claim).
@@ -71,8 +73,8 @@ Exit criteria:
 - [ ] ZAP baseline scan with no high findings.
 
 Production identity provider onboarding (a customer-owned Entra ID, Okta, or Google Workspace
-tenant), an external authentication review, and a tested break-glass runbook remain external
-prerequisites. Nothing above claims those are done.
+tenant), an external authentication review, and a provider-outage drill in a real environment remain
+external prerequisites. Nothing above claims those are done.
 
 ### M3 — Durable data and operations
 
@@ -132,11 +134,14 @@ Implemented:
    requirements and setup steps for Entra ID, Okta, and Google Workspace, and records the gap for
    providers that cannot emit a custom tenant claim. Guidance only; no production provider is
    connected.
+9. **Break-glass** — [`runbook.md`](runbook.md#identity-provider-outage-break-glass) documents the
+   provider-outage recovery path. `scripts/break-glass-drill.py` rehearses it against PostgreSQL and
+   the local Keycloak fixture; the transcript is in
+   [`evidence/ws1-break-glass-drill.md`](evidence/ws1-break-glass-drill.md).
 
 Remaining in WS1:
 
 - [ ] Domain-based tenant mapping for providers that cannot emit a custom claim.
-- [ ] Break-glass administrator runbook and a drill with the provider offline.
 - [ ] Step-up authentication for sensitive tenant and identity-policy changes (tracked in M2).
 - [ ] Production identity provider onboarding, which requires a customer-owned tenant.
 

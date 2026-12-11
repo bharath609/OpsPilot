@@ -111,7 +111,7 @@ result and the date in `docs/evidence/`.
 | Unlink the last federated administrator while passwords are disabled | Refused with a 400. |
 | Disable password login before any federated sign-in | Refused with a 400. |
 | Disable password login after an administrator signs in through the provider | Allowed and audited. |
-| Provider outage | Password login still works unless an administrator disabled it. |
+| Provider outage | Password login still works unless an administrator disabled it; a disabled tenant follows the break-glass runbook. |
 | Key rotation | New `kid` fetched from JWKS; no restart required. |
 
 ## Known gaps

@@ -105,6 +105,9 @@ Key rules:
 - `docs/evidence/ws1-oidc-walkthrough.md` — recorded walkthrough against a live Keycloak realm:
   password sign-in, authenticated linking, `LINK_ONLY` federation, `/auth/me`, audit events, and
   session cookies.
+- `docs/evidence/ws1-break-glass-drill.md` — recorded provider-outage drill: the tenant is locked
+  out, an operator re-enables local passwords for that tenant in the database, access returns, and
+  the policy is restored once the provider is back.
 - `platform/keycloak/` — reproducible local realm with tenant attributes and PKCE `S256`.
 
 This evidence is local and test-based. A production identity provider, customer-owned tenant, and

@@ -118,6 +118,41 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
   should keep increasing, while other replicas record `opspilot_scheduler_lease_skipped_total`.
 - If Kafka is enabled, verify broker reachability; events remain in the outbox for retry.
 
+## Identity provider outage (break-glass)
+
+When a tenant has disabled local passwords after proving federated sign-in, the provider is the only
+way in. If the provider is down, the tenant is locked out by design and must be recovered by an
+operator with database access. This path is exercised by `scripts/break-glass-drill.py`; the
+recorded run is in [`evidence/ws1-break-glass-drill.md`](evidence/ws1-break-glass-drill.md).
+
+1. **Confirm the outage.** Discovery fails or the provider returns 5xx, and password login for the
+   tenant returns `401` because `password_login_enabled` is false.
+2. **Record the decision.** Open an incident, name the approver, and note the tenant slug. Re-enabling
+   passwords is an availability action with a security trade-off.
+3. **Re-enable local passwords for that tenant only.**
+
+   ```sql
+   update tenant
+      set password_login_enabled = true
+    where slug = 'acme';
+   ```
+
+   Run it through the database maintenance path used for the environment (for the local fixture,
+   `docker exec opspilot-local-db psql -U opspilot -d opspilot -c "..."`). Expect `UPDATE 1`; `0`
+   means the slug is wrong.
+4. **Sign in and recover.** Use the administrator password, confirm `/auth/me`, and keep the session
+   until the provider returns.
+5. **Restore the policy.** Once SSO works again, sign in through the provider and set the tenant back
+   to `LINK_ONLY` or `AUTO_PROVISION` with `passwordLoginEnabled=false` through
+   `PUT /api/v1/tenant/sso-policy`.
+6. **Review.** Confirm the later `tenant.sso_policy` and `auth.oidc.login` audit events, and that no
+   other tenant changed. The direct database update is not an application audit event, so record it
+   in the incident timeline with the operator and approver.
+
+Do not edit `app_user` password hashes during a break-glass recovery; reset the policy and use an
+existing credential. There is no supported way to inject a new password without a logged-in
+administrator, which is deliberate.
+
 ## Database tasks
 
 ```sql
