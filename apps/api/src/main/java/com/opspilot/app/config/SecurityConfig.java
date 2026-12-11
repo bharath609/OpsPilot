@@ -56,6 +56,9 @@ public class SecurityConfig {
                                 "/api/v1/auth/logout", "/api/v1/auth/csrf",
                                 "/api/v1/auth/mfa/verify", "/api/v1/auth/mfa/enroll/start",
                                 "/api/v1/auth/mfa/enroll/complete").permitAll()
+                        .requestMatchers("/api/v1/auth/oidc/config", "/api/v1/auth/oidc/start",
+                                "/api/v1/auth/oidc/callback", "/api/v1/auth/oidc/exchange")
+                        .permitAll()
                         .requestMatchers("/api/v1/auth/**").authenticated()
                         .requestMatchers("/actuator/health", "/actuator/health/**", "/actuator/info",
                                 "/actuator/prometheus").permitAll()
@@ -102,9 +105,10 @@ public class SecurityConfig {
             RateLimitStore rateLimitStore, Clock clock,
             @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
             @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit,
-            @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit) {
+            @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit,
+            @Value("${opspilot.auth.rate-limit.oidc-per-minute:20}") int oidcLimit) {
         return new LoginRateLimitFilter(objectMapper, meterRegistry, clientIpResolver, rateLimitStore,
-                clock, loginLimit, refreshLimit, mfaLimit);
+                clock, loginLimit, refreshLimit, mfaLimit, oidcLimit);
     }
 
     @Bean

@@ -8,6 +8,7 @@ import com.opspilot.common.tenant.TenantContext;
 import com.opspilot.identity.api.AuthService;
 import com.opspilot.identity.api.IdentityApi;
 import com.opspilot.identity.api.IdentityService;
+import com.opspilot.identity.api.OidcApi;
 import com.opspilot.organization.api.OrganizationApi;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,6 +20,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
 
@@ -31,15 +33,17 @@ public class AdminController {
     private final OrganizationApi organization;
     private final AuthService authService;
     private final AuditService audit;
+    private final OidcApi oidc;
 
     public AdminController(IdentityApi identity, IdentityService identityService,
                            OrganizationApi organization, AuthService authService,
-                           AuditService audit) {
+                           AuditService audit, OidcApi oidc) {
         this.identity = identity;
         this.identityService = identityService;
         this.organization = organization;
         this.authService = authService;
         this.audit = audit;
+        this.oidc = oidc;
     }
 
     @GetMapping("/users")
@@ -138,6 +142,52 @@ public class AdminController {
     }
 
     /**
+     * Updates the tenant's federation policy. Password login may only be
+     * disabled once at least one tenant administrator has a linked federated
+     * identity, so a provider outage cannot lock everybody out.
+     */
+    @PutMapping("/tenant/sso-policy")
+    public OrganizationApi.TenantView updateSsoPolicy(@RequestBody SsoPolicyRequest request) {
+        CurrentUser caller = CurrentUserContext.require();
+        if (!caller.isAdmin()) {
+            throw ApiException.forbidden("Only tenant administrators may change the SSO policy");
+        }
+        UUID tenantId = TenantContext.require();
+        if (request.mode() == null || request.mode().isBlank()) {
+            throw ApiException.badRequest("SSO mode is required");
+        }
+        OrganizationApi.SsoMode mode;
+        try {
+            mode = OrganizationApi.SsoMode.valueOf(request.mode().trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException ex) {
+            throw ApiException.badRequest("Unknown SSO mode: " + request.mode());
+        }
+        String defaultRole = request.defaultRole() == null || request.defaultRole().isBlank()
+                ? "EMPLOYEE" : request.defaultRole().trim().toUpperCase(Locale.ROOT);
+        if (!identityService.roleExists(defaultRole)) {
+            throw ApiException.badRequest("Unknown role: " + defaultRole);
+        }
+        boolean passwordLogin = request.passwordLoginEnabled() == null
+                || request.passwordLoginEnabled();
+        if (!passwordLogin && mode == OrganizationApi.SsoMode.DISABLED) {
+            throw ApiException.badRequest(
+                    "Password login cannot be disabled while single sign-on is disabled");
+        }
+        if (!passwordLogin && !oidc.hasLinkedAdmin(tenantId)) {
+            throw ApiException.badRequest(
+                    "Link an administrator and complete one single sign-on sign-in "
+                            + "before disabling passwords");
+        }
+        OrganizationApi.TenantView tenant =
+                organization.setSsoPolicy(tenantId, mode, defaultRole, passwordLogin);
+        audit.record("tenant.sso_policy", "tenant", tenantId,
+                "SSO mode set to " + mode + ", default role " + defaultRole
+                        + ", password login " + (passwordLogin ? "enabled" : "disabled")
+                        + " by " + caller.email());
+        return tenant;
+    }
+
+    /**
      * Clears a user's TOTP secret and recovery codes so a lost authenticator
      * does not lock them out permanently. Tenant admins only; the reset is
      * audited and revokes the target's refresh tokens.
@@ -182,5 +232,9 @@ public class AdminController {
     }
 
     public record MfaPolicyRequest(boolean requireMfa) {
+    }
+
+    public record SsoPolicyRequest(String mode, String defaultRole,
+                                   Boolean passwordLoginEnabled) {
     }
 }

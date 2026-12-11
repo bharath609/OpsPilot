@@ -1,9 +1,26 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { useAuth } from '../lib/auth';
-import { startRequiredEnrollment } from '../lib/api';
-import type { MfaEnrollment } from '../lib/types';
+import { getOidcConfig, startRequiredEnrollment, startOidcLogin } from '../lib/api';
+import type { MfaEnrollment, OidcConfig } from '../lib/types';
 import { ErrorBanner } from '../components/ui';
+
+const ssoErrorMessages: Record<string, string> = {
+  link_required:
+    'Your account is not linked to single sign-on yet. Ask an administrator to link it.',
+  tenant_mismatch: 'That identity provider account belongs to a different tenant.',
+  unverified_email: 'The identity provider has not verified your email address.',
+  provider_unavailable: 'The identity provider is unavailable. Try again shortly.',
+  provider_rejected: 'The identity provider declined the sign-in.',
+  invalid_state: 'This sign-in link expired or was already used. Start again.',
+  identity_conflict: 'This account is already linked to a different provider identity.',
+  account_disabled: 'This account is not active. Contact your administrator.',
+  sign_in_failed: 'Single sign-on could not be completed. Start again or use your password.',
+};
+
+function ssoErrorMessage(code: string): string {
+  return ssoErrorMessages[code] ?? ssoErrorMessages.sign_in_failed;
+}
 
 const demoAccounts = [
   { label: 'Administrator', email: 'admin@acme.test' },
@@ -15,7 +32,7 @@ const demoAccounts = [
 ];
 
 export function LoginPage() {
-  const { user, login, completeMfa, completeEnrollment } = useAuth();
+  const { user, login, completeMfa, completeEnrollment, completeSso } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [tenant, setTenant] = useState('acme');
@@ -31,6 +48,39 @@ export function LoginPage() {
   const [verifying, setVerifying] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [finishingEnrollment, setFinishingEnrollment] = useState(false);
+  const [sso, setSso] = useState<OidcConfig | null>(null);
+  const [ssoBusy, setSsoBusy] = useState(false);
+  const ssoStarted = useRef(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ssoError = params.get('sso_error');
+    const ssoCode = params.get('sso_code');
+    if (ssoError) {
+      setError(ssoErrorMessage(ssoError));
+      params.delete('sso_error');
+      const query = params.toString();
+      window.history.replaceState({}, '',
+        window.location.pathname + (query ? `?${query}` : ''));
+    }
+    if (ssoCode) {
+      window.history.replaceState({}, '', window.location.pathname);
+      if (ssoStarted.current) {
+        return;
+      }
+      ssoStarted.current = true;
+      setSsoBusy(true);
+      completeSso(ssoCode)
+        .then(() => navigate('/', { replace: true }))
+        .catch((ex) => setError(ex instanceof Error
+          ? ex.message : 'Unable to complete single sign-on'))
+        .finally(() => setSsoBusy(false));
+      return;
+    }
+    getOidcConfig()
+      .then(({ data }) => setSso(data))
+      .catch(() => setSso(null));
+  }, [completeSso, navigate]);
 
   if (user && !recoveryCodes && !finishingEnrollment) {
     const from = (location.state as { from?: string } | null)?.from ?? '/';
@@ -262,6 +312,16 @@ export function LoginPage() {
               <button type="submit" className="primary-button full" disabled={submitting}>
                 {submitting ? 'Signing in…' : 'Sign in'}
               </button>
+              {sso?.enabled && (
+                <>
+                  <div className="login-divider"><span>or</span></div>
+                  <button type="button" className="secondary-button full" disabled={ssoBusy}
+                    onClick={() => startOidcLogin(tenant.trim())}>
+                    {ssoBusy ? 'Completing sign-in…'
+                      : `Continue with ${sso.providerName ?? 'single sign-on'}`}
+                  </button>
+                </>
+              )}
             </form>
           )}
 

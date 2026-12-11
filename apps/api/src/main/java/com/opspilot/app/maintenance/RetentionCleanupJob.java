@@ -4,6 +4,8 @@ import com.opspilot.common.idempotency.IdempotencyRepository;
 import com.opspilot.common.outbox.OutboxRepository;
 import com.opspilot.common.scheduler.SchedulerLeaseService;
 import com.opspilot.identity.repo.MfaChallengeRepository;
+import com.opspilot.identity.repo.OidcExchangeCodeRepository;
+import com.opspilot.identity.repo.OidcLoginStateRepository;
 import com.opspilot.identity.repo.RefreshTokenRepository;
 import io.micrometer.core.instrument.MeterRegistry;
 import org.slf4j.Logger;
@@ -30,6 +32,8 @@ public class RetentionCleanupJob {
     private final RefreshTokenRepository refreshTokens;
     private final IdempotencyRepository idempotency;
     private final MfaChallengeRepository mfaChallenges;
+    private final OidcLoginStateRepository oidcStates;
+    private final OidcExchangeCodeRepository oidcExchangeCodes;
     private final OutboxRepository outbox;
     private final SchedulerLeaseService leases;
     private final MeterRegistry meterRegistry;
@@ -42,6 +46,8 @@ public class RetentionCleanupJob {
     public RetentionCleanupJob(RefreshTokenRepository refreshTokens,
                                IdempotencyRepository idempotency,
                                MfaChallengeRepository mfaChallenges,
+                               OidcLoginStateRepository oidcStates,
+                               OidcExchangeCodeRepository oidcExchangeCodes,
                                OutboxRepository outbox,
                                SchedulerLeaseService leases,
                                MeterRegistry meterRegistry,
@@ -53,6 +59,8 @@ public class RetentionCleanupJob {
         this.refreshTokens = refreshTokens;
         this.idempotency = idempotency;
         this.mfaChallenges = mfaChallenges;
+        this.oidcStates = oidcStates;
+        this.oidcExchangeCodes = oidcExchangeCodes;
         this.outbox = outbox;
         this.leases = leases;
         this.meterRegistry = meterRegistry;
@@ -74,15 +82,22 @@ public class RetentionCleanupJob {
         int tokens = refreshTokens.deleteExpiredOrRevokedBefore(now.minus(refreshTokenRetention));
         int idempotencyRows = idempotency.deleteCreatedBefore(now.minus(idempotencyRetention));
         int challengeRows = mfaChallenges.deleteExpiredBefore(now.minus(mfaChallengeRetention));
+        int oidcStateRows = oidcStates.deleteExpiredBefore(now);
+        int oidcExchangeRows = oidcExchangeCodes.deleteExpiredBefore(now);
         int outboxRows = outbox.deletePublishedBefore(now.minus(outboxRetention));
         count("refresh_token", tokens);
         count("idempotency_record", idempotencyRows);
         count("mfa_challenge", challengeRows);
+        count("oidc_login_state", oidcStateRows);
+        count("oidc_exchange_code", oidcExchangeRows);
         count("outbox_event", outboxRows);
-        if (tokens + idempotencyRows + challengeRows + outboxRows > 0) {
+        if (tokens + idempotencyRows + challengeRows + oidcStateRows + oidcExchangeRows
+                + outboxRows > 0) {
             log.info("Retention cleanup removed {} refresh tokens, {} idempotency rows, "
-                            + "{} MFA challenges, and {} published outbox rows",
-                    tokens, idempotencyRows, challengeRows, outboxRows);
+                            + "{} MFA challenges, {} OIDC states, {} OIDC exchange codes, "
+                            + "and {} published outbox rows",
+                    tokens, idempotencyRows, challengeRows, oidcStateRows, oidcExchangeRows,
+                    outboxRows);
         }
     }
 

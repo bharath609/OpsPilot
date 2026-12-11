@@ -96,6 +96,9 @@ public class AuthService {
     @Transactional(noRollbackFor = ApiException.class)
     public LoginResult login(String tenantSlug, String email, String password) {
         OrganizationApi.TenantView tenant = organization.requireTenantBySlug(tenantSlug);
+        if (!tenant.passwordLoginEnabled()) {
+            throw ApiException.unauthorized("Password sign-in is disabled for this tenant");
+        }
         AppUser user = users.findByTenantIdAndEmailIgnoreCase(tenant.id(), email)
                 .orElseThrow(() -> ApiException.unauthorized("Unknown tenant or invalid credentials"));
         Instant now = clock.instant();
@@ -198,9 +201,24 @@ public class AuthService {
                 tokenIssuer.accessTokenTtlSeconds(), rotated, toView(user));
     }
 
+    /**
+     * Issues an OpsPilot session for a user who has already been authenticated
+     * by an external identity provider. Local TOTP is not required: the
+     * provider owns the second factor and the tenant's federation policy.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public LoginResult federatedLogin(UUID tenantId, UUID userId) {
+        Instant now = clock.instant();
+        AppUser user = users.findByTenantIdAndId(tenantId, userId)
+                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
+                .orElseThrow(() -> ApiException.unauthorized("Account is not active"));
+        user.recordSuccessfulLogin(now);
+        users.save(user);
+        return authenticated(user, now);
+    }
+
     @Transactional
-    public void logout(String rawRefreshToken) {
-        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
+    public void logout(String rawRefreshToken) {        if (rawRefreshToken == null || rawRefreshToken.isBlank()) {
             return;
         }
         refreshTokens.findByTokenHash(hash(rawRefreshToken)).ifPresent(token -> {

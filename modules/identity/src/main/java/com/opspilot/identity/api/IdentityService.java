@@ -80,6 +80,10 @@ public class IdentityService implements IdentityApi {
         return roles.findByCode(code).orElseGet(() -> roles.save(new Role(code, name)));
     }
 
+    public boolean roleExists(String code) {
+        return roles.findByCode(code).isPresent();
+    }
+
     public AppUser requireEntity(UUID tenantId, String email) {
         return users.findByTenantIdAndEmailIgnoreCase(tenantId, email)
                 .orElseThrow(() -> ApiException.notFound("User not found"));

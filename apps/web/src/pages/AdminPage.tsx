@@ -39,6 +39,10 @@ export function AdminPage() {
   const [memberId, setMemberId] = useState('');
   const [memberError, setMemberError] = useState<string | null>(null);
   const [resettingMfa, setResettingMfa] = useState<string | null>(null);
+  const [ssoMode, setSsoMode] = useState<TenantView['ssoMode']>('DISABLED');
+  const [ssoRole, setSsoRole] = useState('EMPLOYEE');
+  const [ssoPasswordLogin, setSsoPasswordLogin] = useState(true);
+  const [savingSso, setSavingSso] = useState(false);
 
   const isAdmin = user?.roles.includes('ADMIN') ?? false;
   const manageTeams = can(user, 'team:manage');
@@ -66,6 +70,14 @@ export function AdminPage() {
       cancelled = true;
     };
   }, []);
+
+  useEffect(() => {
+    if (tenant) {
+      setSsoMode(tenant.ssoMode);
+      setSsoRole(tenant.ssoDefaultRole);
+      setSsoPasswordLogin(tenant.passwordLoginEnabled);
+    }
+  }, [tenant]);
 
   const roleCounts = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -197,6 +209,24 @@ export function AdminPage() {
       setError(ex instanceof Error ? ex.message : 'Unable to update the MFA policy');
     } finally {
       setSavingPolicy(false);
+    }
+  }
+
+  async function saveSsoPolicy(event: React.FormEvent) {
+    event.preventDefault();
+    setSavingSso(true);
+    setError(null);
+    try {
+      const { data } = await apiPut<TenantView>('/tenant/sso-policy', {
+        mode: ssoMode,
+        defaultRole: ssoRole,
+        passwordLoginEnabled: ssoPasswordLogin,
+      });
+      setTenant(data);
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to update the SSO policy');
+    } finally {
+      setSavingSso(false);
     }
   }
 
@@ -380,6 +410,51 @@ export function AdminPage() {
               Enable MFA on your own account before requiring it for the tenant, so you do not
               lock yourself out.
             </p>
+          )}
+          <div className="policy-row">
+            <div>
+              <p className="eyebrow">Identity federation</p>
+              <h3>Single sign-on</h3>
+              <p className="muted small">
+                Link accounts to an OpenID Connect provider. Auto-provisioning creates users with
+                the default role; link-only requires an existing federated identity.
+              </p>
+            </div>
+            <div className="policy-actions">
+              <span className="badge badge-neutral">{tenant.ssoMode}</span>
+              <span className={`badge ${tenant.passwordLoginEnabled ? 'badge-neutral' : 'badge-success'}`}>
+                {tenant.passwordLoginEnabled ? 'Passwords on' : 'Passwords off'}
+              </span>
+            </div>
+          </div>
+          {isAdmin && (
+            <form onSubmit={saveSsoPolicy} className="form-stack">
+              <Field label="SSO mode">
+                <select value={ssoMode}
+                  onChange={(event) => setSsoMode(event.target.value as TenantView['ssoMode'])}>
+                  <option value="DISABLED">Disabled</option>
+                  <option value="LINK_ONLY">Link only</option>
+                  <option value="AUTO_PROVISION">Auto-provision</option>
+                </select>
+              </Field>
+              <Field label="Default role for provisioned users">
+                <select value={ssoRole} onChange={(event) => setSsoRole(event.target.value)}>
+                  {availableRoles.map((role) => (
+                    <option key={role} value={role}>{role}</option>
+                  ))}
+                </select>
+              </Field>
+              <label className="checkbox-field">
+                <input type="checkbox" checked={ssoPasswordLogin}
+                  onChange={(event) => setSsoPasswordLogin(event.target.checked)} />
+                <span>Allow password sign-in</span>
+              </label>
+              <div className="form-actions">
+                <button type="submit" className="primary-button" disabled={savingSso}>
+                  {savingSso ? 'Saving…' : 'Save SSO policy'}
+                </button>
+              </div>
+            </form>
           )}
           <p className="muted small">
             Every query is constrained by the tenant id embedded in your signed access token.

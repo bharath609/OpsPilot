@@ -23,6 +23,7 @@ opspilot:
     rate-limit:
       login-per-minute: 1000
       refresh-per-minute: 1000
+      oidc-per-minute: 1000
   web:
     allowed-origins: http://localhost:5173,http://localhost:8080
   seed:

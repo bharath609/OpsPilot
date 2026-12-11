@@ -29,7 +29,8 @@ class LoginRateLimitFilterTest {
     @Test
     void rejectsRequestsOverTheLoginLimit() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 10, 30, 10);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock,
+                10, 30, 10, 20);
 
         MockHttpServletResponse last = null;
         for (int attempt = 1; attempt <= 11; attempt++) {
@@ -49,7 +50,8 @@ class LoginRateLimitFilterTest {
     @Test
     void doesNotLimitNormalApiTraffic() throws Exception {
         LoginRateLimitFilter filter = new LoginRateLimitFilter(
-                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock, 1, 1, 1);
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock,
+                1, 1, 1, 1);
 
         MockHttpServletResponse response = invoke(filter, "/api/v1/tickets");
 
@@ -57,8 +59,28 @@ class LoginRateLimitFilterTest {
         assertFalse(response.containsHeader(HttpHeaders.RETRY_AFTER));
     }
 
+    @Test
+    void limitsOidcStartEvenThoughItIsAGet() throws Exception {
+        LoginRateLimitFilter filter = new LoginRateLimitFilter(
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock,
+                100, 100, 100, 2);
+
+        assertEquals(HttpStatus.OK.value(),
+                invoke(filter, "GET", "/api/v1/auth/oidc/start").getStatus());
+        assertEquals(HttpStatus.OK.value(),
+                invoke(filter, "GET", "/api/v1/auth/oidc/start").getStatus());
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS.value(),
+                invoke(filter, "GET", "/api/v1/auth/oidc/start").getStatus(),
+                "OIDC start writes state rows and must be rate limited");
+    }
+
     private MockHttpServletResponse invoke(LoginRateLimitFilter filter, String path) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("POST", path);
+        return invoke(filter, "POST", path);
+    }
+
+    private MockHttpServletResponse invoke(LoginRateLimitFilter filter, String method, String path)
+            throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest(method, path);
         request.setRemoteAddr("192.0.2.10");
         MockHttpServletResponse response = new MockHttpServletResponse();
         filter.doFilter(request, response, new MockFilterChain());

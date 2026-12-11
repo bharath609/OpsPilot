@@ -33,6 +33,9 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     private static final String MFA_VERIFY_PATH = "/api/v1/auth/mfa/verify";
     private static final String MFA_ENROLL_START_PATH = "/api/v1/auth/mfa/enroll/start";
     private static final String MFA_ENROLL_COMPLETE_PATH = "/api/v1/auth/mfa/enroll/complete";
+    private static final String OIDC_START_PATH = "/api/v1/auth/oidc/start";
+    private static final String OIDC_LINK_START_PATH = "/api/v1/auth/oidc/link/start";
+    private static final String OIDC_EXCHANGE_PATH = "/api/v1/auth/oidc/exchange";
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final ObjectMapper objectMapper;
@@ -43,13 +46,15 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     private final int loginLimit;
     private final int refreshLimit;
     private final int mfaLimit;
+    private final int oidcLimit;
 
     public LoginRateLimitFilter(ObjectMapper objectMapper, MeterRegistry meterRegistry,
                                 ClientIpResolver clientIpResolver, RateLimitStore rateLimitStore,
                                 Clock clock,
                                 @Value("${opspilot.auth.rate-limit.login-per-minute:10}") int loginLimit,
                                 @Value("${opspilot.auth.rate-limit.refresh-per-minute:30}") int refreshLimit,
-                                @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit) {
+                                @Value("${opspilot.auth.rate-limit.mfa-per-minute:10}") int mfaLimit,
+                                @Value("${opspilot.auth.rate-limit.oidc-per-minute:20}") int oidcLimit) {
         this.objectMapper = objectMapper;
         this.meterRegistry = meterRegistry;
         this.clientIpResolver = clientIpResolver;
@@ -58,14 +63,21 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         this.loginLimit = loginLimit;
         this.refreshLimit = refreshLimit;
         this.mfaLimit = mfaLimit;
+        this.oidcLimit = oidcLimit;
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
+        String path = request.getRequestURI();
+        // OIDC start is a GET that writes a state row; exchange is a POST that
+        // mints a session. Both are credential-adjacent and rate limited.
+        if (OIDC_START_PATH.equals(path) || OIDC_LINK_START_PATH.equals(path)
+                || OIDC_EXCHANGE_PATH.equals(path)) {
+            return false;
+        }
         if (!"POST".equalsIgnoreCase(request.getMethod())) {
             return true;
         }
-        String path = request.getRequestURI();
         return !LOGIN_PATH.equals(path) && !REFRESH_PATH.equals(path)
                 && !MFA_VERIFY_PATH.equals(path)
                 && !MFA_ENROLL_START_PATH.equals(path)
@@ -77,7 +89,10 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
                                     FilterChain filterChain) throws ServletException, IOException {
         String endpoint = request.getRequestURI();
         int limit = LOGIN_PATH.equals(endpoint) ? loginLimit
-                : REFRESH_PATH.equals(endpoint) ? refreshLimit : mfaLimit;
+                : REFRESH_PATH.equals(endpoint) ? refreshLimit
+                : OIDC_START_PATH.equals(endpoint) || OIDC_LINK_START_PATH.equals(endpoint)
+                        || OIDC_EXCHANGE_PATH.equals(endpoint)
+                        ? oidcLimit : mfaLimit;
         Instant now = clock.instant();
         String key = endpoint + "|" + clientIpResolver.resolve(request);
 

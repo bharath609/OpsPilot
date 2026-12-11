@@ -1,12 +1,29 @@
 import { useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import {
-  activateMfa, disableMfa, enrollMfa, getMfaStatus,
+  activateMfa, disableMfa, enrollMfa, getMfaStatus, getOidcConfig, startOidcLink,
 } from '../lib/api';
-import type { MfaEnrollment, MfaStatus } from '../lib/types';
+import type { MfaEnrollment, MfaStatus, OidcConfig } from '../lib/types';
 import { Card, ErrorBanner, Field, LoadingBlock, PageHeader, StatusBadge } from '../components/ui';
+
+const linkErrorMessages: Record<string, string> = {
+  link_required:
+    'Your account is not linked to single sign-on yet. Ask an administrator to link it.',
+  identity_conflict: 'That provider identity is already linked to a different account.',
+  tenant_mismatch: 'That identity provider account belongs to a different tenant.',
+  unverified_email: 'The identity provider has not verified your email address.',
+  provider_unavailable: 'The identity provider is unavailable. Try again shortly.',
+  provider_rejected: 'The identity provider declined the sign-in.',
+  invalid_state: 'This sign-in link expired or was already used. Start again.',
+  account_disabled: 'This account is not active. Contact your administrator.',
+  sign_in_failed: 'Linking failed. Try again or contact your administrator.',
+};
 
 export function SecurityPage() {
   const [status, setStatus] = useState<MfaStatus | null>(null);
+  const [oidc, setOidc] = useState<OidcConfig | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [params, setParams] = useSearchParams();
   const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
   const [recoveryCodes, setRecoveryCodes] = useState<string[] | null>(null);
   const [code, setCode] = useState('');
@@ -18,8 +35,9 @@ export function SecurityPage() {
 
   async function load() {
     try {
-      const { data } = await getMfaStatus();
-      setStatus(data);
+      const [mfa, sso] = await Promise.all([getMfaStatus(), getOidcConfig()]);
+      setStatus(mfa.data);
+      setOidc(sso.data);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to load security settings');
     }
@@ -28,6 +46,32 @@ export function SecurityPage() {
   useEffect(() => {
     load();
   }, []);
+
+  useEffect(() => {
+    const linked = params.get('sso_linked');
+    const failure = params.get('sso_error');
+    if (linked === '1') {
+      setNotice('Your account is now linked to single sign-on.');
+    } else if (failure) {
+      setError(linkErrorMessages[failure] ?? 'Linking single sign-on failed.');
+    }
+    if (linked || failure) {
+      params.delete('sso_linked');
+      params.delete('sso_error');
+      setParams(params, { replace: true });
+    }
+  }, [params, setParams]);
+
+  async function linkSso() {
+    setError(null);
+    setBusy(true);
+    try {
+      await startOidcLink();
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to start single sign-on linking');
+      setBusy(false);
+    }
+  }
 
   async function startEnrollment() {
     setError(null);
@@ -91,6 +135,36 @@ export function SecurityPage() {
       />
 
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+      {notice && (
+        <div className="notice-banner" role="status">
+          <span>{notice}</span>
+          <button type="button" className="ghost-button" onClick={() => setNotice(null)}>
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {oidc?.enabled && (
+        <Card>
+          <div className="card-heading">
+            <div>
+              <p className="eyebrow">Federated sign-in</p>
+              <h2>Single sign-on</h2>
+            </div>
+            <StatusBadge value="ACTIVE" label="Available" />
+          </div>
+          <p className="muted">
+            Link this account to {oidc.providerName ?? 'your identity provider'}. You will be asked
+            to sign in there once; after that you can use single sign-on. Your password keeps working
+            until an administrator disables it for the tenant.
+          </p>
+          <div className="form-actions">
+            <button type="button" className="secondary-button" onClick={linkSso} disabled={busy}>
+              {busy ? 'Redirecting…' : `Link with ${oidc.providerName ?? 'single sign-on'}`}
+            </button>
+          </div>
+        </Card>
+      )}
 
       <Card>
         <div className="card-heading">

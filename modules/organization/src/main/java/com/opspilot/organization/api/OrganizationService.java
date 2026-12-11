@@ -14,6 +14,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Locale;
 import java.util.UUID;
 
 @Service
@@ -62,6 +63,22 @@ public class OrganizationService implements OrganizationApi {
         Tenant tenant = tenants.findById(tenantId)
                 .orElseThrow(() -> ApiException.notFound("Tenant not found"));
         tenant.setRequireMfa(requireMfa, Instant.now());
+        return toView(tenants.save(tenant));
+    }
+
+    @Override
+    public TenantView setSsoPolicy(UUID tenantId, SsoMode mode, String defaultRole,
+                                   boolean passwordLoginEnabled) {
+        Tenant tenant = tenants.findById(tenantId)
+                .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+        if (mode == null) {
+            throw ApiException.badRequest("SSO mode is required");
+        }
+        if (defaultRole == null || defaultRole.isBlank()) {
+            throw ApiException.badRequest("A default role is required for auto-provisioning");
+        }
+        tenant.setSsoPolicy(mode.name(), defaultRole.trim().toUpperCase(Locale.ROOT),
+                passwordLoginEnabled, Instant.now());
         return toView(tenants.save(tenant));
     }
 
@@ -125,7 +142,16 @@ public class OrganizationService implements OrganizationApi {
 
     private TenantView toView(Tenant tenant) {
         return new TenantView(tenant.getId(), tenant.getSlug(), tenant.getName(), tenant.getStatus(),
-                tenant.getPlan(), tenant.isRequireMfa());
+                tenant.getPlan(), tenant.isRequireMfa(), parseMode(tenant.getSsoMode()),
+                tenant.getSsoDefaultRole(), tenant.isPasswordLoginEnabled());
+    }
+
+    private SsoMode parseMode(String value) {
+        try {
+            return SsoMode.valueOf(value);
+        } catch (IllegalArgumentException | NullPointerException ex) {
+            return SsoMode.DISABLED;
+        }
     }
 
     private TeamView toView(Team team) {

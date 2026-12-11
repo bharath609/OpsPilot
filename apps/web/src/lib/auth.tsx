@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import {
-  apiGet, completeRequiredEnrollment, getAccessToken, hasSessionHint, loginRequest, logoutRequest,
-  refreshSession, verifyMfa,
+  apiGet, completeRequiredEnrollment, exchangeOidcCode, getAccessToken, hasSessionHint,
+  loginRequest, logoutRequest, refreshSession, verifyMfa,
 } from './api';
 import type { LoginOutcome } from './api';
 import type { User } from './types';
@@ -13,6 +13,7 @@ interface AuthState {
   login: (tenantSlug: string, email: string, password: string) => Promise<LoginOutcome>;
   completeMfa: (mfaToken: string, code: string) => Promise<void>;
   completeEnrollment: (mfaToken: string, code: string) => Promise<string[]>;
+  completeSso: (code: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -74,14 +75,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return completed.recoveryCodes;
   }, []);
 
+  const completeSso = useCallback(async (code: string) => {
+    const authenticated = await exchangeOidcCode(code);
+    setUser(authenticated);
+  }, []);
+
   const logout = useCallback(async () => {
     await logoutRequest();
     setUser(null);
   }, []);
 
   const value = useMemo(
-    () => ({ user, loading, login, completeMfa, completeEnrollment, logout }),
-    [user, loading, login, completeMfa, completeEnrollment, logout],
+    () => ({ user, loading, login, completeMfa, completeEnrollment, completeSso, logout }),
+    [user, loading, login, completeMfa, completeEnrollment, completeSso, logout],
   );
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -282,4 +282,12 @@ export interface TenantView {
   status: string;
   plan: string;
   requireMfa: boolean;
+  ssoMode: 'DISABLED' | 'LINK_ONLY' | 'AUTO_PROVISION';
+  ssoDefaultRole: string;
+  passwordLoginEnabled: boolean;
+}
+
+export interface OidcConfig {
+  enabled: boolean;
+  providerName?: string | null;
 }

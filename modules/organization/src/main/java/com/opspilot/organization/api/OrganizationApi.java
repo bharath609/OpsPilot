@@ -17,6 +17,10 @@ public interface OrganizationApi {
 
     TenantView setMfaRequired(UUID tenantId, boolean requireMfa);
 
+    /** Per-tenant federation policy; see {@link SsoMode}. */
+    TenantView setSsoPolicy(UUID tenantId, SsoMode mode, String defaultRole,
+                            boolean passwordLoginEnabled);
+
     List<TeamView> listTeams(UUID tenantId);
 
     List<TeamView> teamsForUser(UUID tenantId, UUID userId);
@@ -34,7 +38,18 @@ public interface OrganizationApi {
     UUID createDepartment(UUID tenantId, String name);
 
     record TenantView(UUID id, String slug, String name, String status, String plan,
-                      boolean requireMfa) {
+                      boolean requireMfa, SsoMode ssoMode, String ssoDefaultRole,
+                      boolean passwordLoginEnabled) {
+    }
+
+    /** How a tenant uses an external identity provider. */
+    enum SsoMode {
+        /** Federation is not offered. */
+        DISABLED,
+        /** Only users with an existing linked identity may sign in. */
+        LINK_ONLY,
+        /** Unknown identities are provisioned with the tenant's default role. */
+        AUTO_PROVISION
     }
 
     record TeamView(UUID id, UUID tenantId, String name, UUID leadId, int memberCount) {

@@ -87,10 +87,29 @@ opspilot:
       login-per-minute: ${OPSPILOT_LOGIN_RATE_LIMIT:10}
       refresh-per-minute: ${OPSPILOT_REFRESH_RATE_LIMIT:30}
       mfa-per-minute: ${OPSPILOT_MFA_RATE_LIMIT:10}
+      oidc-per-minute: ${OPSPILOT_OIDC_RATE_LIMIT:20}
   mfa:
     issuer: ${OPSPILOT_MFA_ISSUER:OpsPilot}
     challenge-ttl: ${OPSPILOT_MFA_CHALLENGE_TTL:PT5M}
     recovery-code-count: ${OPSPILOT_MFA_RECOVERY_CODES:10}
+  oidc:
+    enabled: ${OPSPILOT_OIDC_ENABLED:false}
+    provider-name: ${OPSPILOT_OIDC_PROVIDER_NAME:Single sign-on}
+    issuer-uri: ${OPSPILOT_OIDC_ISSUER:}
+    client-id: ${OPSPILOT_OIDC_CLIENT_ID:}
+    client-secret: ${OPSPILOT_OIDC_CLIENT_SECRET:}
+    redirect-uri: ${OPSPILOT_OIDC_REDIRECT_URI:http://localhost:8080/api/v1/auth/oidc/callback}
+    post-login-redirect: ${OPSPILOT_OIDC_POST_LOGIN_REDIRECT:/login}
+    post-link-redirect: ${OPSPILOT_OIDC_POST_LINK_REDIRECT:/security}
+    scopes: ${OPSPILOT_OIDC_SCOPES:openid profile email}
+    tenant-claim: ${OPSPILOT_OIDC_TENANT_CLAIM:tenant}
+    require-verified-email: ${OPSPILOT_OIDC_REQUIRE_VERIFIED_EMAIL:true}
+    state-ttl: ${OPSPILOT_OIDC_STATE_TTL:PT5M}
+    exchange-ttl: ${OPSPILOT_OIDC_EXCHANGE_TTL:PT2M}
+    metadata-cache: ${OPSPILOT_OIDC_METADATA_CACHE:PT10M}
+    clock-skew: ${OPSPILOT_OIDC_CLOCK_SKEW:PT60S}
+    connect-timeout: ${OPSPILOT_OIDC_CONNECT_TIMEOUT:PT5S}
+    read-timeout: ${OPSPILOT_OIDC_READ_TIMEOUT:PT10S}
   web:
     allowed-origins: ${OPSPILOT_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:8080}
     trust-forwarded-headers: ${OPSPILOT_TRUST_FORWARDED_HEADERS:false}

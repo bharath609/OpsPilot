@@ -2,6 +2,7 @@ package com.opspilot.app.web;
 
 import com.opspilot.app.security.CsrfTokenService;
 import com.opspilot.app.security.OriginGuard;
+import com.opspilot.app.security.SessionCookies;
 import com.opspilot.common.security.CurrentUser;
 import com.opspilot.common.security.CurrentUserContext;
 import com.opspilot.common.tenant.TenantContext;
@@ -14,9 +15,6 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -25,7 +23,6 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-import java.time.Duration;
 import java.util.List;
 import java.util.Set;
 import java.util.UUID;
@@ -34,22 +31,22 @@ import java.util.UUID;
 @RequestMapping("/api/v1/auth")
 public class AuthController {
 
-    public static final String REFRESH_COOKIE = "opspilot_rt";
+    public static final String REFRESH_COOKIE = SessionCookies.REFRESH_COOKIE;
 
     private final AuthService authService;
     private final OrganizationApi organization;
     private final OriginGuard originGuard;
     private final CsrfTokenService csrfTokenService;
-    private final boolean cookieSecure;
+    private final SessionCookies cookies;
 
     public AuthController(AuthService authService, OrganizationApi organization,
                           OriginGuard originGuard, CsrfTokenService csrfTokenService,
-                          @Value("${opspilot.auth.cookie-secure:false}") boolean cookieSecure) {
+                          SessionCookies cookies) {
         this.authService = authService;
         this.organization = organization;
         this.originGuard = originGuard;
         this.csrfTokenService = csrfTokenService;
-        this.cookieSecure = cookieSecure;
+        this.cookies = cookies;
     }
 
     @PostMapping("/login")
@@ -60,10 +57,10 @@ public class AuthController {
         AuthService.LoginResult result = authService.login(request.tenantSlug(), request.email(),
                 request.password());
         if (result.mfaRequired() || result.mfaEnrollmentRequired()) {
-            clearRefreshCookie(response);
+            cookies.clearRefresh(response);
             csrfTokenService.clear(response);
         } else {
-            setRefreshCookie(response, result.refreshToken());
+            cookies.setRefresh(response, result.refreshToken());
             csrfTokenService.issue(response);
         }
         return ResponseEntity.ok(toResponse(result));
@@ -90,7 +87,7 @@ public class AuthController {
         originGuard.check(httpRequest);
         AuthService.EnrollmentCompleted completed = authService.completeRequiredEnrollment(
                 request.mfaToken(), request.code());
-        setRefreshCookie(response, completed.login().refreshToken());
+        cookies.setRefresh(response, completed.login().refreshToken());
         csrfTokenService.issue(response);
         LoginResponse body = toResponse(completed.login());
         return ResponseEntity.ok(new LoginResponse(body.accessToken(), body.expiresIn(),
@@ -104,7 +101,7 @@ public class AuthController {
                                                    HttpServletResponse response) {
         originGuard.check(httpRequest);
         AuthService.LoginResult result = authService.verifyMfa(request.mfaToken(), request.code());
-        setRefreshCookie(response, result.refreshToken());
+        cookies.setRefresh(response, result.refreshToken());
         csrfTokenService.issue(response);
         return ResponseEntity.ok(toResponse(result));
     }
@@ -152,10 +149,10 @@ public class AuthController {
         }
         AuthService.LoginResult result = authService.refresh(refreshToken);
         if (result.mfaRequired() || result.mfaEnrollmentRequired()) {
-            clearRefreshCookie(response);
+            cookies.clearRefresh(response);
             csrfTokenService.clear(response);
         } else {
-            setRefreshCookie(response, result.refreshToken());
+            cookies.setRefresh(response, result.refreshToken());
             csrfTokenService.issue(response);
         }
         return ResponseEntity.ok(toResponse(result));
@@ -168,7 +165,7 @@ public class AuthController {
         originGuard.check(request);
         csrfTokenService.check(request);
         authService.logout(refreshToken);
-        clearRefreshCookie(response);
+        cookies.clearRefresh(response);
         csrfTokenService.clear(response);
         return ResponseEntity.noContent().build();
     }
@@ -197,24 +194,6 @@ public class AuthController {
                 new UserResponse(user.id(), tenant.id(), tenant.slug(), tenant.name(), user.email(),
                         user.displayName(), user.roles(), Permissions.forRoles(user.roles())),
                 false, false, null, null);
-    }
-
-    private void setRefreshCookie(HttpServletResponse response, String token) {
-        ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, token)
-                .httpOnly(true)
-                .secure(cookieSecure)
-                .sameSite("Strict")
-                .path("/api/v1/auth")
-                .maxAge(Duration.ofDays(30))
-                .build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
-    }
-
-    private void clearRefreshCookie(HttpServletResponse response) {
-        ResponseCookie cookie = ResponseCookie.from(REFRESH_COOKIE, "")
-                .httpOnly(true).secure(cookieSecure).sameSite("Strict")
-                .path("/api/v1/auth").maxAge(Duration.ZERO).build();
-        response.addHeader(HttpHeaders.SET_COOKIE, cookie.toString());
     }
 
     public record LoginRequest(@NotBlank String tenantSlug, @NotBlank @Email String email,

@@ -1,4 +1,4 @@
-import type { LoginResponse, MfaEnrollment, MfaStatus, User } from './types';
+import type { LoginResponse, MfaEnrollment, MfaStatus, OidcConfig, User } from './types';
 
 const API_BASE = '/api/v1';
 const TOKEN_KEY = 'opspilot.accessToken';
@@ -218,6 +218,39 @@ export async function verifyMfa(mfaToken: string, code: string): Promise<User> {
 
 export function getMfaStatus(): Promise<ApiResult<MfaStatus>> {
   return apiGet<MfaStatus>('/auth/mfa/status');
+}
+
+export function getOidcConfig(): Promise<ApiResult<OidcConfig>> {
+  return send<OidcConfig>('/auth/oidc/config', { method: 'GET' }, false);
+}
+
+/** Full-page redirect to the identity provider; the callback returns to /login. */
+export function startOidcLogin(tenantSlug: string): void {
+  window.location.assign(
+    `${API_BASE}/auth/oidc/start?tenant=${encodeURIComponent(tenantSlug)}`,
+  );
+}
+
+/**
+ * Links the signed-in account to the identity provider. The API returns the
+ * provider URL so the bearer token can be sent; the browser then navigates.
+ */
+export async function startOidcLink(): Promise<void> {
+  const result = await apiPost<{ authorizationUrl: string }>('/auth/oidc/link/start');
+  window.location.assign(result.data.authorizationUrl);
+}
+
+export async function exchangeOidcCode(code: string): Promise<User> {
+  const result = await send<LoginResponse>('/auth/oidc/exchange', {
+    method: 'POST',
+    body: { code },
+  }, false);
+  if (!result.data.accessToken || !result.data.user) {
+    throw new ApiError(500, 'invalid_sso_response', 'The server did not return a session');
+  }
+  setAccessToken(result.data.accessToken);
+  localStorage.setItem(SESSION_HINT, '1');
+  return result.data.user;
 }
 
 export function enrollMfa(): Promise<ApiResult<MfaEnrollment>> {

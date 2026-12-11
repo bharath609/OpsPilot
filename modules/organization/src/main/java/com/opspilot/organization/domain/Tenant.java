@@ -33,6 +33,15 @@ public class Tenant {
     @Column(name = "require_mfa", nullable = false)
     private boolean requireMfa;
 
+    @Column(name = "sso_mode", nullable = false, length = 20)
+    private String ssoMode;
+
+    @Column(name = "sso_default_role", nullable = false, length = 60)
+    private String ssoDefaultRole;
+
+    @Column(name = "password_login_enabled", nullable = false)
+    private boolean passwordLoginEnabled;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -47,6 +56,9 @@ public class Tenant {
         this.name = name;
         this.plan = plan;
         this.status = "ACTIVE";
+        this.ssoMode = "DISABLED";
+        this.ssoDefaultRole = "EMPLOYEE";
+        this.passwordLoginEnabled = true;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
     }
@@ -75,8 +87,28 @@ public class Tenant {
         return requireMfa;
     }
 
+    public String getSsoMode() {
+        return ssoMode;
+    }
+
+    public String getSsoDefaultRole() {
+        return ssoDefaultRole;
+    }
+
+    public boolean isPasswordLoginEnabled() {
+        return passwordLoginEnabled;
+    }
+
     public void setRequireMfa(boolean requireMfa, Instant now) {
         this.requireMfa = requireMfa;
+        this.updatedAt = now;
+    }
+
+    public void setSsoPolicy(String ssoMode, String ssoDefaultRole, boolean passwordLoginEnabled,
+                             Instant now) {
+        this.ssoMode = ssoMode;
+        this.ssoDefaultRole = ssoDefaultRole;
+        this.passwordLoginEnabled = passwordLoginEnabled;
         this.updatedAt = now;
     }
 }
