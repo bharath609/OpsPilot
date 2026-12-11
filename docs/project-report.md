@@ -2,7 +2,7 @@
 
 **A tenant-aware enterprise IT service management platform built as a modular monolith**
 
-Status as of **9 December 2026** · commit `69c6716` · local Kubernetes deployment and public demo running
+Status as of **11 December 2026** · commit `5935bb8` · local Kubernetes deployment, public demo, and OIDC federation validated against a local Keycloak realm
 
 ---
 
@@ -33,8 +33,8 @@ of the engineering discipline around those features:
   a free Tailscale Funnel for a stable public demo URL.
 
 The current public deployment is a **demo**, not a production service. There is no cloud
-infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, OIDC
-provider, or on-call routing. Those gaps are documented rather than hidden.
+infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, production
+OIDC identity provider onboarding, or on-call routing. Those gaps are documented rather than hidden.
 
 **One-line positioning:** OpsPilot is a credible, self-hostable ITSM core and reference
 architecture for teams that value control, auditability, and low operating cost — not a
@@ -52,7 +52,7 @@ feature-for-feature replacement for ServiceNow or Jira Service Management at ent
 | Backend | Java 21, Spring Boot 4.2.0, Spring Framework 7, Spring Security 7, Spring Data JPA |
 | Frontend | React 19.3, TypeScript 7, React Router 7, Vite 8, hand-written CSS |
 | Database | PostgreSQL 16 in production profile; H2 in PostgreSQL mode locally |
-| Migrations | Flyway, schema at V5 |
+| Migrations | Flyway, schema at V6 |
 | Cache / rate limits | Optional Redis 7 (Lettuce); in-memory fallback |
 | Messaging | Transactional outbox; optional Kafka publishing, no bundled consumer |
 | Auth | Local credentials, Argon2id, JJWT 0.13, optional TOTP MFA |
@@ -304,7 +304,7 @@ tenant ─┬─< app_user ──< user_role >── role
 
 Additional tables cover refresh tokens, idempotency records, ticket/change sequences, MFA
 recovery codes and challenges, and the non-tenant `scheduler_lease` coordination table. Migrations
-are forward-only Flyway files V1–V5.
+are forward-only Flyway files V1–V6.
 
 ### 4.5 Consistency and events
 
@@ -596,7 +596,7 @@ managed Redis, DNS/TLS, secret manager, alert receiver, and staging validation.
 | Orchestrator | Docker Desktop Kubernetes v1.36.1 |
 | API | 2 replicas, ready, behind a LoadBalancer |
 | Cache | 1 in-cluster Redis pod |
-| Database | Disposable PostgreSQL 16 container on host port `55433`, Flyway V5 |
+| Database | Disposable PostgreSQL 16 container on host port `55433`, Flyway V6 |
 | Local URL | `http://localhost` |
 | Public URL | Stable `https://<machine>.<tailnet>.ts.net` via Tailscale Funnel |
 | Image | Locally built `localhost:5001/opspilot-api:dev` from the packaged jar |
@@ -679,8 +679,9 @@ actually use it.”
 
 #### 9. Transparency about limits
 
-The README, threat model, and production checklist explicitly state what is missing: OIDC, WAF,
-PITR, managed Redis HA, attachments, external consumers, capacity certification, and pen testing.
+The README, threat model, and production checklist explicitly state what is missing or not yet
+production-grade: production OIDC onboarding, WAF, PITR, managed Redis HA, attachments, external
+consumers, capacity certification, and pen testing.
 
 **Why it is special:** it makes the project trustworthy. There is no pretending that a local
 Kubernetes cluster is a production service.
@@ -763,7 +764,8 @@ integration.
 
 **Regulated or privacy-sensitive organisation.** Keep data on infrastructure you control, with a
 hash-chained audit trail and a security model that includes MFA, lockout, and rate limiting. Add the
-missing production controls (OIDC, WAF, PITR, secret manager) before handling real data.
+missing production controls (production OIDC onboarding, WAF, PITR, secret manager) before handling
+real data.
 
 **Portfolio, teaching, or evaluation.** Demonstrate a full-stack system with real security,
 concurrency, and operational concerns, not just CRUD screens. The code, ADRs, threat model, and
@@ -792,7 +794,7 @@ staffing, and the process being replaced.
 
 - Docker Desktop Kubernetes v1.36.1 on the workstation.
 - Two OpsPilot API replicas and one Redis pod, all ready.
-- PostgreSQL 16 in a disposable host container, schema at Flyway V5.
+- PostgreSQL 16 in a disposable host container, schema at Flyway V6.
 - LoadBalancer service exposed on `http://localhost`.
 - Stable public HTTPS URL via Tailscale Funnel.
 - Demo data for two tenants: `acme` and `globex`.
@@ -832,13 +834,13 @@ addresses, or real credentials.
 | --- | --- |
 | Kubernetes deployment | Real, on Docker Desktop Kubernetes |
 | Public HTTPS access | Real, through Tailscale Funnel; demo-only |
-| PostgreSQL migration | Real, Flyway V5 |
+| PostgreSQL migration | Real, Flyway V6 |
 | MFA and tenant policy | Implemented and exercised end to end |
 | Playwright browser flow | Passed against the public URL |
 | Production cloud deployment | **Not done** |
 | Managed PostgreSQL PITR | **Not done**; logical dump/restore rehearsed |
 | Managed Redis HA | **Not done**; single in-cluster Redis |
-| OIDC/SSO | **Not implemented** |
+| OIDC/SSO | Implemented and locally validated; production provider onboarding **not done** |
 | WAF/bot protection | **Not implemented** |
 | Real alert routing | **Not done**; local webhook rehearsal only |
 | Capacity/failover certification | **Not done**; local load rehearsal only |
@@ -851,8 +853,10 @@ These are deliberate scope boundaries, documented so they are not mistaken for c
 
 ### 11.1 Product gaps
 
-- **No OIDC/SSO.** Local credentials only. Enterprise SSO, account linking, tenant mapping, and
-  step-up authentication are future work.
+- **OIDC/SSO is implemented but not production-onboarded.** Authorization-code + PKCE, explicit
+  `(issuer, subject)` account linking, per-tenant policy, and audit are in place and tested against
+  a local Keycloak realm. A customer identity provider, domain-based tenant mapping, break-glass
+  drills, and step-up authentication remain.
 - **No attachments or email ingestion.** Comments are text only; there is no malware scanning
   because there are no attachments.
 - **No full-text search engine.** Ticket search is a bounded database query.
@@ -913,7 +917,8 @@ Before handling real users or data, the following are required:
 
 ### P0 — Production readiness
 
-- OIDC/SSO, account linking, tenant mapping, and step-up authentication.
+- Production OIDC/SSO onboarding, domain-based tenant mapping, break-glass drills, and step-up
+  authentication.
 - Managed PostgreSQL with PITR and a tested restore.
 - Managed Redis HA with authentication and TLS.
 - Secret manager integration and rotation.

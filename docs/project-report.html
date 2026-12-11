@@ -103,7 +103,7 @@ tr { break-inside: avoid; }
 <body>
 <section class="cover"><h1>OpsPilot — Project Report</h1>
 <p><strong>A tenant-aware enterprise IT service management platform built as a modular monolith</strong></p>
-<p>Status as of <strong>9 December 2026</strong> · commit <code>69c6716</code> · local Kubernetes deployment and public demo running</p></section>
+<p>Status as of <strong>11 December 2026</strong> · commit <code>5935bb8</code> · local Kubernetes deployment, public demo, and OIDC federation validated against a local Keycloak realm</p></section>
 <section class="toc"><h2>Contents</h2><div class="toc">
 <ul>
 <li><a href="#executive-summary">Executive summary</a></li>
@@ -153,8 +153,8 @@ of the engineering discipline around those features:</p>
   a free Tailscale Funnel for a stable public demo URL.</li>
 </ul>
 <p>The current public deployment is a <strong>demo</strong>, not a production service. There is no cloud
-infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, OIDC
-provider, or on-call routing. Those gaps are documented rather than hidden.</p>
+infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, production
+OIDC identity provider onboarding, or on-call routing. Those gaps are documented rather than hidden.</p>
 <p><strong>One-line positioning:</strong> OpsPilot is a credible, self-hostable ITSM core and reference
 architecture for teams that value control, auditability, and low operating cost — not a
 feature-for-feature replacement for ServiceNow or Jira Service Management at enterprise scale.</p>
@@ -194,7 +194,7 @@ feature-for-feature replacement for ServiceNow or Jira Service Management at ent
 </tr>
 <tr>
 <td>Migrations</td>
-<td>Flyway, schema at V5</td>
+<td>Flyway, schema at V6</td>
 </tr>
 <tr>
 <td>Cache / rate limits</td>
@@ -569,7 +569,7 @@ explicit rules (below), not with wishful thinking.</p>
 </code></pre>
 <p>Additional tables cover refresh tokens, idempotency records, ticket/change sequences, MFA
 recovery codes and challenges, and the non-tenant <code>scheduler_lease</code> coordination table. Migrations
-are forward-only Flyway files V1–V5.</p>
+are forward-only Flyway files V1–V6.</p>
 <h3 id="45-consistency-and-events">4.5 Consistency and events</h3>
 <ul>
 <li><strong>Transactions:</strong> each command runs in one database transaction.</li>
@@ -1144,7 +1144,7 @@ managed Redis, DNS/TLS, secret manager, alert receiver, and staging validation.<
 </tr>
 <tr>
 <td>Database</td>
-<td>Disposable PostgreSQL 16 container on host port <code>55433</code>, Flyway V5</td>
+<td>Disposable PostgreSQL 16 container on host port <code>55433</code>, Flyway V6</td>
 </tr>
 <tr>
 <td>Local URL</td>
@@ -1212,7 +1212,8 @@ with PostgreSQL, or on Kubernetes. The current demo costs $0 and is reachable fr
 <p><strong>Why it is special:</strong> it removes the usual gap between “works on my machine” and “someone can
 actually use it.”</p>
 <h4 id="9-transparency-about-limits">9. Transparency about limits</h4>
-<p>The README, threat model, and production checklist explicitly state what is missing: OIDC, WAF,
+<p>The README, threat model, and production checklist explicitly state what is missing or not yet
+production-grade: production OIDC onboarding, WAF,
 PITR, managed Redis HA, attachments, external consumers, capacity certification, and pen testing.</p>
 <p><strong>Why it is special:</strong> it makes the project trustworthy. There is no pretending that a local
 Kubernetes cluster is a production service.</p>
@@ -1413,7 +1414,7 @@ internal service management. Extend modules through published interfaces or add 
 integration.</p>
 <p><strong>Regulated or privacy-sensitive organisation.</strong> Keep data on infrastructure you control, with a
 hash-chained audit trail and a security model that includes MFA, lockout, and rate limiting. Add the
-missing production controls (OIDC, WAF, PITR, secret manager) before handling real data.</p>
+missing production controls (production OIDC onboarding, WAF, PITR, secret manager) before handling real data.</p>
 <p><strong>Portfolio, teaching, or evaluation.</strong> Demonstrate a full-stack system with real security,
 concurrency, and operational concerns, not just CRUD screens. The code, ADRs, threat model, and
 rehearsal notes are all inspectable.</p>
@@ -1437,7 +1438,7 @@ staffing, and the process being replaced.</p>
 <ul>
 <li>Docker Desktop Kubernetes v1.36.1 on the workstation.</li>
 <li>Two OpsPilot API replicas and one Redis pod, all ready.</li>
-<li>PostgreSQL 16 in a disposable host container, schema at Flyway V5.</li>
+<li>PostgreSQL 16 in a disposable host container, schema at Flyway V6.</li>
 <li>LoadBalancer service exposed on <code>http://localhost</code>.</li>
 <li>Stable public HTTPS URL via Tailscale Funnel.</li>
 <li>Demo data for two tenants: <code>acme</code> and <code>globex</code>.</li>
@@ -1519,7 +1520,7 @@ addresses, or real credentials.</p>
 </tr>
 <tr>
 <td>PostgreSQL migration</td>
-<td>Real, Flyway V5</td>
+<td>Real, Flyway V6</td>
 </tr>
 <tr>
 <td>MFA and tenant policy</td>
@@ -1543,7 +1544,7 @@ addresses, or real credentials.</p>
 </tr>
 <tr>
 <td>OIDC/SSO</td>
-<td><strong>Not implemented</strong></td>
+<td>Implemented and locally validated; production provider onboarding <strong>not done</strong></td>
 </tr>
 <tr>
 <td>WAF/bot protection</td>
@@ -1564,8 +1565,10 @@ addresses, or real credentials.</p>
 <p>These are deliberate scope boundaries, documented so they are not mistaken for completed work.</p>
 <h3 id="111-product-gaps">11.1 Product gaps</h3>
 <ul>
-<li><strong>No OIDC/SSO.</strong> Local credentials only. Enterprise SSO, account linking, tenant mapping, and
-  step-up authentication are future work.</li>
+<li><strong>OIDC/SSO is implemented but not production-onboarded.</strong> Authorization-code + PKCE, explicit
+  (issuer, subject) account linking, per-tenant policy, and audit are in place and tested against
+  a local Keycloak realm. A customer identity provider, domain-based tenant mapping, break-glass
+  drills, and step-up authentication remain.</li>
 <li><strong>No attachments or email ingestion.</strong> Comments are text only; there is no malware scanning
   because there are no attachments.</li>
 <li><strong>No full-text search engine.</strong> Ticket search is a bounded database query.</li>
@@ -1623,7 +1626,8 @@ addresses, or real credentials.</p>
 <h2 id="12-roadmap">12. Roadmap</h2>
 <h3 id="p0-production-readiness">P0 — Production readiness</h3>
 <ul>
-<li>OIDC/SSO, account linking, tenant mapping, and step-up authentication.</li>
+<li>Production OIDC/SSO onboarding, domain-based tenant mapping, break-glass drills, and step-up
+  authentication.</li>
 <li>Managed PostgreSQL with PITR and a tested restore.</li>
 <li>Managed Redis HA with authentication and TLS.</li>
 <li>Secret manager integration and rotation.</li>
