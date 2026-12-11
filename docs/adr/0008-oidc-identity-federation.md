@@ -51,6 +51,9 @@ Key rules:
    at least one administrator has a verified federated identity and a successful test login.
 8. **Audit everything.** Start, success, failure, link, unlink, auto-provision, and policy changes
    are audit events with the issuer and subject (never the raw tokens).
+9. **Unlinking is self-service but guarded.** The signed-in user can detach federated identities from
+   the Security page. The API refuses when that would leave a tenant with password login disabled and
+   no other administrator who has completed a federated sign-in. Unlink is audited.
 
 ## Alternatives considered
 
@@ -78,7 +81,8 @@ Key rules:
 
 - More configuration and failure modes: discovery, clock skew, key rotation, claim drift.
 - A new table and cleanup job for expired login state.
-- Account linking needs an administrative workflow and clear recovery guidance.
+- Account recovery still needs an operator runbook; self-service unlink covers the normal case but
+  not a lost provider account.
 - Provider-specific claim quirks require documentation and tests.
 - SSO does not remove the need for local break-glass administration.
 
@@ -94,9 +98,10 @@ Key rules:
 
 ## Evidence
 
-- `OidcFlowIntegrationTest` — 9 end-to-end tests against a mock provider covering auto-provision,
+- `OidcFlowIntegrationTest` — 11 end-to-end tests against a mock provider covering auto-provision,
   state and exchange-code replay, nonce mismatch, tenant mismatch, unverified email, unsigned
-  tokens, `LINK_ONLY`, explicit linking, the no-email-claim rule, and the password-lockout guard.
+  tokens, `LINK_ONLY`, explicit linking and unlinking, the no-email-claim rule, the password-lockout
+  guard, and the last-federated-administrator unlink guard.
 - `docs/evidence/ws1-oidc-walkthrough.md` — recorded walkthrough against a live Keycloak realm:
   password sign-in, authenticated linking, `LINK_ONLY` federation, `/auth/me`, audit events, and
   session cookies.

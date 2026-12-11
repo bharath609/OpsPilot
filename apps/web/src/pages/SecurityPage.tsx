@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
-  activateMfa, disableMfa, enrollMfa, getMfaStatus, getOidcConfig, startOidcLink,
+  activateMfa, disableMfa, enrollMfa, getMfaStatus, getOidcConfig, getOidcLinks,
+  startOidcLink, unlinkOidc,
 } from '../lib/api';
-import type { MfaEnrollment, MfaStatus, OidcConfig } from '../lib/types';
+import type { LinkedIdentity, MfaEnrollment, MfaStatus, OidcConfig } from '../lib/types';
 import { Card, ErrorBanner, Field, LoadingBlock, PageHeader, StatusBadge } from '../components/ui';
 
 const linkErrorMessages: Record<string, string> = {
@@ -22,6 +23,7 @@ const linkErrorMessages: Record<string, string> = {
 export function SecurityPage() {
   const [status, setStatus] = useState<MfaStatus | null>(null);
   const [oidc, setOidc] = useState<OidcConfig | null>(null);
+  const [links, setLinks] = useState<LinkedIdentity[]>([]);
   const [notice, setNotice] = useState<string | null>(null);
   const [params, setParams] = useSearchParams();
   const [enrollment, setEnrollment] = useState<MfaEnrollment | null>(null);
@@ -32,12 +34,16 @@ export function SecurityPage() {
   const [showDisable, setShowDisable] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [unlinking, setUnlinking] = useState(false);
 
   async function load() {
     try {
-      const [mfa, sso] = await Promise.all([getMfaStatus(), getOidcConfig()]);
+      const [mfa, sso, linked] = await Promise.all([
+        getMfaStatus(), getOidcConfig(), getOidcLinks(),
+      ]);
       setStatus(mfa.data);
       setOidc(sso.data);
+      setLinks(linked.data);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to load security settings');
     }
@@ -70,6 +76,20 @@ export function SecurityPage() {
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to start single sign-on linking');
       setBusy(false);
+    }
+  }
+
+  async function unlinkSso() {
+    setError(null);
+    setUnlinking(true);
+    try {
+      await unlinkOidc();
+      setLinks([]);
+      setNotice('Single sign-on was removed from this account.');
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to unlink single sign-on');
+    } finally {
+      setUnlinking(false);
     }
   }
 
@@ -144,25 +164,51 @@ export function SecurityPage() {
         </div>
       )}
 
-      {oidc?.enabled && (
+      {(oidc?.enabled || links.length > 0) && (
         <Card>
           <div className="card-heading">
             <div>
               <p className="eyebrow">Federated sign-in</p>
               <h2>Single sign-on</h2>
             </div>
-            <StatusBadge value="ACTIVE" label="Available" />
+            <StatusBadge value={links.length > 0 ? 'ACTIVE' : 'PENDING'}
+              label={links.length > 0 ? 'Linked' : 'Not linked'} />
           </div>
-          <p className="muted">
-            Link this account to {oidc.providerName ?? 'your identity provider'}. You will be asked
-            to sign in there once; after that you can use single sign-on. Your password keeps working
-            until an administrator disables it for the tenant.
-          </p>
-          <div className="form-actions">
-            <button type="button" className="secondary-button" onClick={linkSso} disabled={busy}>
-              {busy ? 'Redirecting…' : `Link with ${oidc.providerName ?? 'single sign-on'}`}
-            </button>
-          </div>
+
+          {links.length > 0 ? (
+            <div className="stack">
+              {links.map((link) => (
+                <p className="muted" key={link.id}>
+                  Linked to <strong>{link.issuer}</strong>
+                  {link.email ? ` as ${link.email}` : ''}.
+                </p>
+              ))}
+              <p className="muted small">
+                Removing the link keeps this session open and leaves your password in place.
+                If an administrator has disabled password sign-in, keep another linked
+                administrator first.
+              </p>
+              <div className="form-actions">
+                <button type="button" className="secondary-button" onClick={unlinkSso}
+                  disabled={unlinking || busy}>
+                  {unlinking ? 'Unlinking…' : 'Unlink single sign-on'}
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              <p className="muted">
+                Link this account to {oidc?.providerName ?? 'your identity provider'}. You will be
+                asked to sign in there once; after that you can use single sign-on. Your password
+                keeps working until an administrator disables it for the tenant.
+              </p>
+              <div className="form-actions">
+                <button type="button" className="secondary-button" onClick={linkSso} disabled={busy}>
+                  {busy ? 'Redirecting…' : `Link with ${oidc?.providerName ?? 'single sign-on'}`}
+                </button>
+              </div>
+            </>
+          )}
         </Card>
       )}
 

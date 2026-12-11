@@ -25,6 +25,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseCookie;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.CookieValue;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -105,6 +106,23 @@ public class OidcAuthController {
         setStateCookie(response, started.browserToken(), started.stateTtl());
         setLinkCookie(response, started.stateTtl());
         return ResponseEntity.ok(new LinkStartResponse(started.authorizationUrl()));
+    }
+
+    /** Federated identities currently attached to the signed-in account. */
+    @GetMapping("/link")
+    public java.util.List<OidcApi.LinkedIdentity> links() {
+        return oidc.linkedIdentities(CurrentUserContext.require().id());
+    }
+
+    /**
+     * Detaches the signed-in account from the provider. Existing sessions stay
+     * valid; the account falls back to its password and any other factors.
+     */
+    @DeleteMapping("/link")
+    public ResponseEntity<Void> unlink(HttpServletRequest httpRequest) {
+        originGuard.check(httpRequest);
+        oidc.unlink(CurrentUserContext.require().id());
+        return ResponseEntity.noContent().build();
     }
 
     @GetMapping("/callback")

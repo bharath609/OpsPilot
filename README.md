@@ -344,8 +344,10 @@ merged into it.
 An existing account is linked deliberately: enable `LINK_ONLY` or `AUTO_PROVISION` for the tenant,
 sign in with the password, open **Security**, and use **Link with single sign-on**. The API records
 the `(issuer, subject)` pair against the signed-in user, so control of the local account is proven
-first. Password login stays available until an administrator disables it; that is only allowed after
-an administrator has completed a federated sign-in, so a provider outage cannot lock everyone out.
+first. The same card can unlink the identity later; unlinking is audited and is refused when it would
+leave a password-less tenant without another administrator who has completed a federated sign-in.
+Password login stays available until an administrator disables it; that is only allowed after an
+administrator has completed a federated sign-in, so a provider outage cannot lock everyone out.
 
 Local test provider (development only):
 
@@ -365,8 +367,9 @@ python scripts/oidc-walkthrough.py --mode LINK_ONLY
 ```
 
 It signs in with the demo password, links the account through Keycloak, switches the tenant to
-`LINK_ONLY`, signs in through the provider, exchanges the single-use code, and verifies `/auth/me`
-and the audit trail. See `platform/keycloak/README.md` for the full fixture and
+`LINK_ONLY`, signs in through the provider, exchanges the single-use code, verifies `/auth/me` and
+the audit trail, unlinks the identity, confirms the provider sign-in is rejected with
+`link_required`, and links it again. See `platform/keycloak/README.md` for the full fixture and
 `docs/oidc-provider-checklist.md` for Entra ID, Okta, and Google Workspace guidance (that guidance
 is not a completed production integration).
 

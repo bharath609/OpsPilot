@@ -85,7 +85,9 @@ python scripts/oidc-walkthrough.py --mode LINK_ONLY
 
 The script signs in with the password, links `admin@acme.test` to the provider identity through the
 authenticated link flow, switches `acme` to the requested federated mode, follows the Keycloak login
-form, exchanges the single-use code, and verifies `/auth/me` and the audit trail.
+form, exchanges the single-use code, and verifies `/auth/me` and the audit trail. It then lists and
+removes the link, confirms a federated sign-in is rejected with `link_required`, and links again so
+the fixture is ready for a rerun.
 
 ## Production notes
 

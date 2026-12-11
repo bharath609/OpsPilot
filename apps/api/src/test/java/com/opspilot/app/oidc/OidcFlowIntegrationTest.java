@@ -202,6 +202,76 @@ class OidcFlowIntegrationTest {
     }
 
     @Test
+    void linkedIdentitiesCanBeListedAndUnlinked() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        OrganizationApi.TenantView tenant = tenant(OrganizationApi.SsoMode.LINK_ONLY);
+        String email = "unlink-" + suffix + "@example.test";
+        String subject = "subject-" + suffix;
+        identity.createUser(tenant.id(), email, "Unlink User", PASSWORD, Set.of("ADMIN"));
+        String token = passwordLogin(tenant.slug(), email);
+
+        HttpResponse<String> empty = get("/api/v1/auth/oidc/link", token, Map.of());
+        assertEquals(200, empty.statusCode(), empty.body());
+        assertEquals(0, json.readTree(empty.body()).size(), empty.body());
+
+        assertEquals("/security?sso_linked=1",
+                location(linkAccount(token, tenant.slug(), subject, email)));
+
+        HttpResponse<String> listed = get("/api/v1/auth/oidc/link", token, Map.of());
+        assertEquals(200, listed.statusCode(), listed.body());
+        assertEquals(1, json.readTree(listed.body()).size(), listed.body());
+        assertEquals(email, json.readTree(listed.body()).at("/0/email").asText());
+
+        HttpResponse<String> removed = delete("/api/v1/auth/oidc/link", token);
+        assertEquals(204, removed.statusCode(), removed.body());
+
+        assertEquals(0, json.readTree(get("/api/v1/auth/oidc/link", token, Map.of()).body())
+                .size(), "unlinking must detach the provider identity");
+
+        Flow afterUnlink = begin(tenant.slug());
+        assertEquals("link_required",
+                ssoError(callback(afterUnlink, issue(afterUnlink, tenant.slug(), subject,
+                        email, true))),
+                "an unlinked identity must not sign in until it is linked again");
+
+        HttpResponse<String> audit = get("/api/v1/audit-events?limit=10", token, Map.of());
+        assertTrue(audit.body().contains("auth.oidc.unlink"),
+                "unlinking must be audited: " + audit.body());
+    }
+
+    @Test
+    void unlinkingTheLastFederatedAdministratorIsRefusedWhenPasswordsAreOff() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        OrganizationApi.TenantView tenant = tenant(OrganizationApi.SsoMode.LINK_ONLY);
+        String firstEmail = "last-admin-" + suffix + "@example.test";
+        String secondEmail = "second-admin-" + suffix + "@example.test";
+        String firstSubject = "last-subject-" + suffix;
+        String secondSubject = "second-subject-" + suffix;
+        identity.createUser(tenant.id(), firstEmail, "First Admin", PASSWORD, Set.of("ADMIN"));
+        identity.createUser(tenant.id(), secondEmail, "Second Admin", PASSWORD, Set.of("ADMIN"));
+        String firstToken = passwordLogin(tenant.slug(), firstEmail);
+        String secondToken = passwordLogin(tenant.slug(), secondEmail);
+        linkAccount(firstToken, tenant.slug(), firstSubject, firstEmail);
+        linkAccount(secondToken, tenant.slug(), secondSubject, secondEmail);
+
+        signIn(tenant.slug(), firstSubject, firstEmail);
+        signIn(tenant.slug(), secondSubject, secondEmail);
+
+        HttpResponse<String> locked = putJson("/api/v1/tenant/sso-policy", Map.of(
+                "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
+                "passwordLoginEnabled", false), firstToken);
+        assertEquals(200, locked.statusCode(), locked.body());
+
+        assertEquals(204, delete("/api/v1/auth/oidc/link", firstToken).statusCode(),
+                "unlinking is allowed while another federated administrator exists");
+
+        HttpResponse<String> refused = delete("/api/v1/auth/oidc/link", secondToken);
+        assertEquals(400, refused.statusCode(),
+                "the last federated administrator must not strand a password-less tenant");
+        assertTrue(refused.body().contains("another administrator"), refused.body());
+    }
+
+    @Test
     void disablingPasswordsRequiresALinkedAdministrator() throws Exception {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         OrganizationApi.TenantView tenant = organization.createTenant(
@@ -381,6 +451,12 @@ class OidcFlowIntegrationTest {
         return json.readTree(response.body());
     }
 
+    /** Completes a federated sign-in so the identity records a last login. */
+    private void signIn(String tenantSlug, String subject, String email) throws Exception {
+        Flow flow = begin(tenantSlug);
+        exchange(ssoCode(callback(flow, issue(flow, tenantSlug, subject, email, true))));
+    }
+
     private String passwordLogin(String tenantSlug, String email) throws Exception {
         HttpResponse<String> response = postJson("/api/v1/auth/login", Map.of(
                 "tenantSlug", tenantSlug, "email", email, "password", PASSWORD), null, Map.of());
@@ -400,6 +476,11 @@ class OidcFlowIntegrationTest {
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
         return send(builder, bearer, cookies);
+    }
+
+    private HttpResponse<String> delete(String path, String bearer) throws Exception {
+        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base() + path)).DELETE();
+        return send(builder, bearer, Map.of());
     }
 
     private HttpResponse<String> putJson(String path, Object body, String bearer)

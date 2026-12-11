@@ -1,4 +1,6 @@
-import type { LoginResponse, MfaEnrollment, MfaStatus, OidcConfig, User } from './types';
+import type {
+  LinkedIdentity, LoginResponse, MfaEnrollment, MfaStatus, OidcConfig, User,
+} from './types';
 
 const API_BASE = '/api/v1';
 const TOKEN_KEY = 'opspilot.accessToken';
@@ -238,6 +240,14 @@ export function startOidcLogin(tenantSlug: string): void {
 export async function startOidcLink(): Promise<void> {
   const result = await apiPost<{ authorizationUrl: string }>('/auth/oidc/link/start');
   window.location.assign(result.data.authorizationUrl);
+}
+
+export function getOidcLinks(): Promise<ApiResult<LinkedIdentity[]>> {
+  return send<LinkedIdentity[]>('/auth/oidc/link', { method: 'GET' });
+}
+
+export function unlinkOidc(): Promise<ApiResult<void>> {
+  return apiDelete<void>('/auth/oidc/link');
 }
 
 export async function exchangeOidcCode(code: string): Promise<User> {

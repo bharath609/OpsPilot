@@ -107,6 +107,8 @@ result and the date in `docs/evidence/`.
 | Unknown identity in `LINK_ONLY` | Rejected with `link_required`. |
 | Existing local account with the same email under `AUTO_PROVISION` | Rejected with `link_required`; no merge. |
 | Link an account from **Security**, then sign in through the provider | Works; `auth.oidc.link` and `auth.oidc.login` audited. |
+| Unlink from **Security** | Link disappears; `auth.oidc.unlink` audited; a provider sign-in is then rejected with `link_required` in `LINK_ONLY`. |
+| Unlink the last federated administrator while passwords are disabled | Refused with a 400. |
 | Disable password login before any federated sign-in | Refused with a 400. |
 | Disable password login after an administrator signs in through the provider | Allowed and audited. |
 | Provider outage | Password login still works unless an administrator disabled it. |

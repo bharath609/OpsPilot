@@ -134,6 +134,34 @@ def provider_login(opener, url, email, password, label):
     return request(opener, action, data=urllib.parse.urlencode(fields))
 
 
+def link_account(opener, base, access_token, args, origin, label="link"):
+    """Run the authenticated link flow; return False when already linked."""
+    link_response = request_raw(
+        opener,
+        f"{base}/api/v1/auth/oidc/link/start",
+        data=json.dumps({}),
+        headers={**origin, "Authorization": f"Bearer {access_token}",
+                 "Content-Type": "application/json"},
+        method="POST",
+    )
+    if link_response.status == 400:
+        detail = link_response.read().decode("utf-8", "replace")
+        if "already linked" not in detail:
+            raise SystemExit(f"HTTP 400 for link start\n{detail}")
+        print("   linked      account is already linked; continuing")
+        return False
+    link = json.load(link_response)
+    callback = provider_login(opener, link["authorizationUrl"], args.email, args.password,
+                              label)
+    callback_url = callback.geturl()
+    callback.read()
+    callback_query = urllib.parse.parse_qs(urllib.parse.urlparse(callback_url).query)
+    if callback_query.get("sso_linked") != ["1"]:
+        raise SystemExit(f"expected sso_linked=1, got: {callback_url}")
+    print(f"   linked      identity attached to the signed-in account ({callback_url})")
+    return True
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", default="http://localhost:8080")
@@ -172,29 +200,7 @@ def main() -> int:
     )
 
     print("3. link        starting the authenticated account link")
-    link_response = request_raw(
-        opener,
-        f"{args.base}/api/v1/auth/oidc/link/start",
-        data=json.dumps({}),
-        headers={**origin, "Authorization": f"Bearer {access_token}",
-                 "Content-Type": "application/json"},
-        method="POST",
-    )
-    if link_response.status == 400:
-        detail = link_response.read().decode("utf-8", "replace")
-        if "already linked" not in detail:
-            raise SystemExit(f"HTTP 400 for link start\n{detail}")
-        print("   linked      account is already linked; continuing")
-    else:
-        link = json.load(link_response)
-        callback = provider_login(opener, link["authorizationUrl"], args.email, args.password,
-                                  "link")
-        callback_url = callback.geturl()
-        callback.read()
-        callback_query = urllib.parse.parse_qs(urllib.parse.urlparse(callback_url).query)
-        if callback_query.get("sso_linked") != ["1"]:
-            raise SystemExit(f"expected sso_linked=1, got: {callback_url}")
-        print(f"   linked      identity attached to the signed-in account ({callback_url})")
+    link_account(opener, args.base, access_token, args, origin)
 
     print(f"4. sso         starting federated sign-in for tenant {args.tenant}")
     login_url = f"{args.base}/api/v1/auth/oidc/start?tenant=" \
@@ -241,7 +247,33 @@ def main() -> int:
     if not refresh or not csrf:
         raise SystemExit("expected refresh and CSRF cookies after the exchange")
     print("8. cookies     opspilot_rt is HttpOnly; opspilot_csrf double-submit token set")
-    print("\nPASS: account linking and OIDC authorization-code + PKCE sign-in worked end to end.")
+
+    bearer = {"Authorization": f"Bearer {token}"}
+    print("9. unlink      listing and removing the federated identity")
+    links = json.load(request(opener, f"{args.base}/api/v1/auth/oidc/link", headers=bearer))
+    if not links:
+        raise SystemExit("expected one linked identity before unlinking")
+    print(f"   linked      {len(links)} identity on {links[0]['issuer']}")
+    request(opener, f"{args.base}/api/v1/auth/oidc/link",
+            headers={**bearer, **origin}, method="DELETE")
+    remaining = json.load(request(opener, f"{args.base}/api/v1/auth/oidc/link", headers=bearer))
+    if remaining:
+        raise SystemExit(f"unlink did not remove the identity: {remaining}")
+    print("   unlink      account is detached; the password session is still valid")
+
+    sso = provider_login(opener, login_url, args.email, args.password, "guard")
+    sso_url = sso.geturl()
+    sso.read()
+    sso_query = urllib.parse.parse_qs(urllib.parse.urlparse(sso_url).query)
+    if sso_query.get("sso_error") != ["link_required"]:
+        raise SystemExit(f"expected link_required after unlinking, got: {sso_url}")
+    print("10. guard       unlinked identity is rejected with link_required")
+
+    print("11. relink      attaching the identity again for a clean rerun")
+    link_account(opener, args.base, access_token, args, origin, label="relink")
+
+    print("\nPASS: account linking, OIDC authorization-code + PKCE sign-in, and unlinking "
+          "worked end to end.")
     return 0
 
 

@@ -99,9 +99,7 @@ public class OidcLoginService implements OidcApi {
     @Transactional
     public Start startLink(UUID userId) {
         requireConfigured();
-        AppUser user = users.findById(userId)
-                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
-                .orElseThrow(() -> ApiException.unauthorized("This account is not active"));
+        AppUser user = activeUser(userId);
         OrganizationApi.TenantView tenant = organization.requireTenant(user.getTenantId());
         if (tenant.ssoMode() == OrganizationApi.SsoMode.DISABLED) {
             throw ApiException.badRequest("Single sign-on is not enabled for this tenant");
@@ -222,16 +220,64 @@ public class OidcLoginService implements OidcApi {
     @Override
     @Transactional(readOnly = true)
     public boolean hasLinkedAdmin(UUID tenantId) {
-        List<AppUser> tenantUsers = users.findByTenantIdOrderByDisplayNameAsc(tenantId);
-        for (AppUser user : tenantUsers) {
-            boolean admin = user.getRoles().stream()
-                    .anyMatch(role -> "ADMIN".equals(role.getCode()));
-            if (admin && identities.findByTenantIdAndUserId(tenantId, user.getId()).stream()
-                    .anyMatch(identity -> identity.getLastLoginAt() != null)) {
+        return hasLinkedAdminExcluding(tenantId, null);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LinkedIdentity> linkedIdentities(UUID userId) {
+        AppUser user = activeUser(userId);
+        return identities.findByTenantIdAndUserId(user.getTenantId(), user.getId()).stream()
+                .map(identity -> new LinkedIdentity(identity.getId(), identity.getIssuer(),
+                        identity.getEmail(), identity.getLinkedAt(), identity.getLastLoginAt()))
+                .toList();
+    }
+
+    @Override
+    @Transactional
+    public void unlink(UUID userId) {
+        AppUser user = activeUser(userId);
+        UUID tenantId = user.getTenantId();
+        List<ExternalIdentity> links = identities.findByTenantIdAndUserId(tenantId, user.getId());
+        if (links.isEmpty()) {
+            throw ApiException.badRequest("No federated identity is linked to this account");
+        }
+        OrganizationApi.TenantView tenant = organization.requireTenant(tenantId);
+        if (isAdmin(user) && !tenant.passwordLoginEnabled()
+                && !hasLinkedAdminExcluding(tenantId, user.getId())) {
+            throw ApiException.badRequest(
+                    "Link another administrator before removing the last federated administrator");
+        }
+        identities.deleteAll(links);
+        for (ExternalIdentity identity : links) {
+            audit.record(tenantId, "auth.oidc.unlink", "user", user.getId(),
+                    "Federated identity " + describe(identity.getIssuer(), identity.getSubject())
+                            + " unlinked from " + user.getEmail());
+        }
+    }
+
+    private boolean hasLinkedAdminExcluding(UUID tenantId, UUID excludedUserId) {
+        for (AppUser user : users.findByTenantIdOrderByDisplayNameAsc(tenantId)) {
+            if (excludedUserId != null && excludedUserId.equals(user.getId())) {
+                continue;
+            }
+            boolean completedLogin = identities.findByTenantIdAndUserId(tenantId, user.getId())
+                    .stream().anyMatch(identity -> identity.getLastLoginAt() != null);
+            if (completedLogin && isAdmin(user)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private boolean isAdmin(AppUser user) {
+        return user.getRoles().stream().anyMatch(role -> "ADMIN".equals(role.getCode()));
+    }
+
+    private AppUser activeUser(UUID userId) {
+        return users.findById(userId)
+                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
+                .orElseThrow(() -> ApiException.unauthorized("This account is not active"));
     }
 
     private AppUser resolveUser(OrganizationApi.TenantView tenant,
@@ -340,7 +386,11 @@ public class OidcLoginService implements OidcApi {
 
     /** Issuer and subject are useful in the audit trail, but the column is 500 chars. */
     private String describe(OidcProviderClient.IdTokenClaims claims) {
-        String text = claims.issuer() + "#" + claims.subject();
+        return describe(claims.issuer(), claims.subject());
+    }
+
+    private String describe(String issuer, String subject) {
+        String text = issuer + "#" + subject;
         return text.length() <= 160 ? text : text.substring(0, 159) + "…";
     }
 

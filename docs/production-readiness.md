@@ -58,6 +58,9 @@ Exit criteria:
       evidence in [`evidence/ws1-oidc-walkthrough.md`](evidence/ws1-oidc-walkthrough.md)).
 - [x] Account linking by `(issuer, subject)`; no implicit email linking
       (`OidcFlowIntegrationTest`, `autoProvisionNeverClaimsAnExistingLocalAccount`).
+- [x] Self-service unlink with an audit event and a last-federated-administrator guard
+      (`linkedIdentitiesCanBeListedAndUnlinked`,
+      `unlinkingTheLastFederatedAdministratorIsRefusedWhenPasswordsAreOff`).
 - [x] Tenant mapping from a verified `tenant` ID-token claim equal to the tenant slug.
 - [ ] Domain-based tenant mapping for providers that cannot emit a custom claim
       (for example Google Workspace's hosted-domain claim).
@@ -107,9 +110,10 @@ Implemented:
    stores hashed state, nonce, and browser binding plus the PKCE verifier; `oidc_exchange_code`
    carries the single-use SPA hand-off. `V6__oidc_identity.sql`.
 3. **Endpoints** — `GET /api/v1/auth/oidc/start`, `GET /api/v1/auth/oidc/callback`,
-   `POST /api/v1/auth/oidc/exchange`, `POST /api/v1/auth/oidc/link/start`, and
-   `GET /api/v1/auth/oidc/config`. The SPA never receives provider tokens or OpsPilot tokens in a
-   URL.
+   `POST /api/v1/auth/oidc/exchange`, `POST /api/v1/auth/oidc/link/start`,
+   `GET`/`DELETE /api/v1/auth/oidc/link`, and `GET /api/v1/auth/oidc/config`. The SPA never receives
+   provider tokens or OpsPilot tokens in a URL. Linking and unlinking are authenticated actions; the
+   last-federated-administrator guard prevents a password-less tenant from being stranded.
 4. **Provisioning** — per tenant `DISABLED` (default), `LINK_ONLY`, or `AUTO_PROVISION` with a
    default role. `AUTO_PROVISION` creates accounts but never claims an existing account whose email
    matches; the owner must link explicitly from the Security page while authenticated. Email alone
@@ -119,7 +123,8 @@ Implemented:
    completed a federated sign-in, and the change is audited.
 6. **Tests** — mock discovery/token/JWKS provider. `OidcFlowIntegrationTest` covers auto-provision,
    state and exchange replay, nonce mismatch, tenant mismatch, unverified email, unsigned tokens,
-   `LINK_ONLY`, explicit linking, no email-claim linking, and the password-lockout guard.
+   `LINK_ONLY`, explicit linking and unlinking, no email-claim linking, the password-lockout guard,
+   and the last-federated-administrator unlink guard.
 7. **Evidence** — live Keycloak walkthrough recorded in
    [`evidence/ws1-oidc-walkthrough.md`](evidence/ws1-oidc-walkthrough.md), showing password sign-in,
    account linking, a `LINK_ONLY` federated login, `/auth/me`, audit events, and session cookies.
@@ -131,7 +136,6 @@ Implemented:
 Remaining in WS1:
 
 - [ ] Domain-based tenant mapping for providers that cannot emit a custom claim.
-- [ ] Administrator workflow to unlink an identity and audit it.
 - [ ] Break-glass administrator runbook and a drill with the provider offline.
 - [ ] Step-up authentication for sensitive tenant and identity-policy changes (tracked in M2).
 - [ ] Production identity provider onboarding, which requires a customer-owned tenant.

@@ -291,3 +291,11 @@ export interface OidcConfig {
   enabled: boolean;
   providerName?: string | null;
 }
+
+export interface LinkedIdentity {
+  id: string;
+  issuer: string;
+  email?: string | null;
+  linkedAt: string;
+  lastLoginAt?: string | null;
+}
