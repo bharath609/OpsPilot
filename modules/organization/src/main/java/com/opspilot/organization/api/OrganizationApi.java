@@ -21,6 +21,13 @@ public interface OrganizationApi {
     TenantView setSsoPolicy(UUID tenantId, SsoMode mode, String defaultRole,
                             boolean passwordLoginEnabled);
 
+    /**
+     * Updates the federation policy and the optional email-domain fallback in
+     * one transaction. A {@code null} domain clears the fallback.
+     */
+    TenantView setSsoPolicy(UUID tenantId, SsoMode mode, String defaultRole,
+                            boolean passwordLoginEnabled, String emailDomain);
+
     List<TeamView> listTeams(UUID tenantId);
 
     List<TeamView> teamsForUser(UUID tenantId, UUID userId);
@@ -39,7 +46,7 @@ public interface OrganizationApi {
 
     record TenantView(UUID id, String slug, String name, String status, String plan,
                       boolean requireMfa, SsoMode ssoMode, String ssoDefaultRole,
-                      boolean passwordLoginEnabled) {
+                      boolean passwordLoginEnabled, String ssoEmailDomain) {
     }
 
     /** How a tenant uses an external identity provider. */

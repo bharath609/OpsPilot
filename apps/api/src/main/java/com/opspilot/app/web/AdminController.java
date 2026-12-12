@@ -23,10 +23,15 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
+import java.util.regex.Pattern;
 
 @RestController
 @RequestMapping("/api/v1")
 public class AdminController {
+
+    /** Bare email domain: lowercase labels, at least one dot, no scheme or path. */
+    private static final Pattern DOMAIN_PATTERN = Pattern.compile(
+            "^(?=.{1,253}$)([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\\.)+[a-z]{2,63}$");
 
     private final IdentityApi identity;
     private final IdentityService identityService;
@@ -178,13 +183,26 @@ public class AdminController {
                     "Link an administrator and complete one single sign-on sign-in "
                             + "before disabling passwords");
         }
-        OrganizationApi.TenantView tenant =
-                organization.setSsoPolicy(tenantId, mode, defaultRole, passwordLogin);
+        String emailDomain = normalizeDomain(request.emailDomain());
+        OrganizationApi.TenantView tenant = organization.setSsoPolicy(tenantId, mode, defaultRole,
+                passwordLogin, emailDomain);
         audit.record("tenant.sso_policy", "tenant", tenantId,
                 "SSO mode set to " + mode + ", default role " + defaultRole
                         + ", password login " + (passwordLogin ? "enabled" : "disabled")
+                        + (emailDomain == null ? "" : ", email domain " + emailDomain)
                         + " by " + caller.email());
         return tenant;
+    }
+
+    private String normalizeDomain(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        String domain = value.trim().toLowerCase(Locale.ROOT);
+        if (!DOMAIN_PATTERN.matcher(domain).matches()) {
+            throw ApiException.badRequest("Enter a bare email domain such as example.com");
+        }
+        return domain;
     }
 
     /**
@@ -235,6 +253,6 @@ public class AdminController {
     }
 
     public record SsoPolicyRequest(String mode, String defaultRole,
-                                   Boolean passwordLoginEnabled) {
+                                   Boolean passwordLoginEnabled, String emailDomain) {
     }
 }

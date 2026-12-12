@@ -43,7 +43,7 @@ final class MockOidcServer {
      * it. Tests mutate the identity fields to exercise rejection paths.
      */
     record TokenSpec(String subject, String email, boolean emailVerified, String tenant,
-                     String nonce, String challenge, Instant expiresAt,
+                     String hostedDomain, String nonce, String challenge, Instant expiresAt,
                      String issuerOverride, boolean unsigned) {
     }
 
@@ -157,6 +157,7 @@ final class MockOidcServer {
                 .claim("email", spec.email())
                 .claim("email_verified", spec.emailVerified())
                 .claim("tenant", spec.tenant())
+                .claim("hd", spec.hostedDomain())
                 .claim("name", "Federated User")
                 .signWith(keyPair.getPrivate(), Jwts.SIG.RS256)
                 .compact();
@@ -174,6 +175,7 @@ final class MockOidcServer {
         claims.put("email", spec.email());
         claims.put("email_verified", true);
         claims.put("tenant", spec.tenant());
+        claims.put("hd", spec.hostedDomain());
         return base64Url("{\"alg\":\"none\",\"typ\":\"JWT\"}".getBytes(StandardCharsets.UTF_8))
                 + "." + base64Url(json.writeValueAsString(claims).getBytes(StandardCharsets.UTF_8))
                 + ".";

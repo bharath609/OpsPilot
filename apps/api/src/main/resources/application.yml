@@ -103,6 +103,7 @@ opspilot:
     post-link-redirect: ${OPSPILOT_OIDC_POST_LINK_REDIRECT:/security}
     scopes: ${OPSPILOT_OIDC_SCOPES:openid profile email}
     tenant-claim: ${OPSPILOT_OIDC_TENANT_CLAIM:tenant}
+    hosted-domain-claim: ${OPSPILOT_OIDC_HOSTED_DOMAIN_CLAIM:hd}
     require-verified-email: ${OPSPILOT_OIDC_REQUIRE_VERIFIED_EMAIL:true}
     state-ttl: ${OPSPILOT_OIDC_STATE_TTL:PT5M}
     exchange-ttl: ${OPSPILOT_OIDC_EXCHANGE_TTL:PT2M}

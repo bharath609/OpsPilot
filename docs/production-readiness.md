@@ -64,8 +64,15 @@ Exit criteria:
 - [x] Break-glass runbook for a provider outage with a recorded drill
       ([`evidence/ws1-break-glass-drill.md`](evidence/ws1-break-glass-drill.md)).
 - [x] Tenant mapping from a verified `tenant` ID-token claim equal to the tenant slug.
-- [ ] Domain-based tenant mapping for providers that cannot emit a custom claim
-      (for example Google Workspace's hosted-domain claim).
+- [x] Domain-based fallback for providers that cannot emit a custom claim: one verified email domain
+      per tenant, optional hosted-domain (`hd`) corroboration, explicit claims take precedence, and
+      duplicate domains are refused. Covered by `OidcFlowIntegrationTest`
+      (`emailDomainFallbackProvisionsWhenTheProviderCannotEmitATenantClaim`,
+      `emailDomainFallbackRejectsAnotherDomain`,
+      `emailDomainFallbackRejectsADisagreeingHostedDomain`,
+      `anExplicitTenantClaimIsNeverOverriddenByTheEmailDomain`,
+      `twoTenantsCannotClaimTheSameEmailDomain`). This routes the tenant only; identity remains
+      `(issuer, subject)`, so it is not email linking.
 - [x] Admin can disable local passwords for a tenant after SSO is proven
       (`disablingPasswordsRequiresALinkedAdministrator`).
 - [ ] Step-up authentication for sensitive admin actions.
@@ -110,7 +117,8 @@ Implemented:
    attributes, and an `ADMIN` realm role. Under `platform/keycloak/`.
 2. **Schema** — `external_identity` links `(issuer, subject)` to a tenant user; `oidc_login_state`
    stores hashed state, nonce, and browser binding plus the PKCE verifier; `oidc_exchange_code`
-   carries the single-use SPA hand-off. `V6__oidc_identity.sql`.
+   carries the single-use SPA hand-off. `V6__oidc_identity.sql`; the optional domain fallback is
+   `V7__sso_domain.sql`.
 3. **Endpoints** — `GET /api/v1/auth/oidc/start`, `GET /api/v1/auth/oidc/callback`,
    `POST /api/v1/auth/oidc/exchange`, `POST /api/v1/auth/oidc/link/start`,
    `GET`/`DELETE /api/v1/auth/oidc/link`, and `GET /api/v1/auth/oidc/config`. The SPA never receives
@@ -120,20 +128,22 @@ Implemented:
    default role. `AUTO_PROVISION` creates accounts but never claims an existing account whose email
    matches; the owner must link explicitly from the Security page while authenticated. Email alone
    never links or merges accounts.
-5. **Policy** — administrators set the mode, default role, and password-login switch at
-   `PUT /api/v1/tenant/sso-policy`. Disabling passwords is refused until an administrator has
-   completed a federated sign-in, and the change is audited.
-6. **Tests** — mock discovery/token/JWKS provider. `OidcFlowIntegrationTest` covers auto-provision,
-   state and exchange replay, nonce mismatch, tenant mismatch, unverified email, unsigned tokens,
-   `LINK_ONLY`, explicit linking and unlinking, no email-claim linking, the password-lockout guard,
-   and the last-federated-administrator unlink guard.
+5. **Policy** — administrators set the mode, default role, optional email-domain fallback, and
+   password-login switch at `PUT /api/v1/tenant/sso-policy`. Disabling passwords is refused until an
+   administrator has completed a federated sign-in, and the change is audited.
+6. **Tests** — mock discovery/token/JWKS provider. `OidcFlowIntegrationTest` (16 tests) covers
+   auto-provision, state and exchange replay, nonce mismatch, tenant mismatch, unverified email,
+   unsigned tokens, `LINK_ONLY`, explicit linking and unlinking, no email-claim linking, the
+   password-lockout guard, the last-federated-administrator unlink guard, and the verified-domain
+   fallback including wrong domain, disagreeing `hd`, explicit-claim precedence, and duplicate
+   domains.
 7. **Evidence** — live Keycloak walkthrough recorded in
    [`evidence/ws1-oidc-walkthrough.md`](evidence/ws1-oidc-walkthrough.md), showing password sign-in,
    account linking, a `LINK_ONLY` federated login, `/auth/me`, audit events, and session cookies.
 8. **Provider guidance** — [`oidc-provider-checklist.md`](oidc-provider-checklist.md) lists the
-   requirements and setup steps for Entra ID, Okta, and Google Workspace, and records the gap for
-   providers that cannot emit a custom tenant claim. Guidance only; no production provider is
-   connected.
+   requirements and setup steps for Entra ID, Okta, and Google Workspace, including the verified
+   email-domain fallback for providers that cannot emit a custom tenant claim. Guidance only; no
+   production provider is connected.
 9. **Break-glass** — [`runbook.md`](runbook.md#identity-provider-outage-break-glass) documents the
    provider-outage recovery path. `scripts/break-glass-drill.py` rehearses it against PostgreSQL and
    the local Keycloak fixture; the transcript is in
@@ -141,7 +151,6 @@ Implemented:
 
 Remaining in WS1:
 
-- [ ] Domain-based tenant mapping for providers that cannot emit a custom claim.
 - [ ] Step-up authentication for sensitive tenant and identity-policy changes (tracked in M2).
 - [ ] Production identity provider onboarding, which requires a customer-owned tenant.
 

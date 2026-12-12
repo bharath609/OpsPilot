@@ -35,9 +35,12 @@ Key rules:
 3. **Identity is `(issuer, subject)`.** An `external_identity` row links the pair to a tenant user.
    Email is an attribute, not an identifier. **Email alone never links or merges accounts.**
 4. **Tenant mapping is explicit.** A tenant is chosen before the redirect and is re-checked at the
-   callback. The ID token must carry a `tenant` claim whose value equals the tenant slug that
-   started the flow; otherwise the login is rejected. Domain-based mapping is not implemented; a
-   provider that cannot emit a custom claim needs a broker or the mapping work listed below.
+   callback. When the ID token carries a `tenant` claim it must equal the tenant slug that started
+   the flow, and an explicit mismatch is never overridden. When the provider cannot emit a claim, an
+   administrator may configure one email domain per tenant: the sign-in is accepted only if the
+   email is verified, its domain matches exactly, and a hosted-domain claim (`hd`, configurable)
+   agrees when present. Two tenants cannot claim the same domain. This fallback only routes the
+   sign-in; the account remains keyed by `(issuer, subject)`, so it cannot link or merge by email.
 5. **Provisioning is policy.** Per tenant: `DISABLED`, `LINK_ONLY` (an administrator must link the
    account), or `AUTO_PROVISION` with a configured default role. The default is `DISABLED`.
    `AUTO_PROVISION` creates a new account for an unseen `(issuer, subject)` pair. If a local
@@ -98,10 +101,12 @@ Key rules:
 
 ## Evidence
 
-- `OidcFlowIntegrationTest` — 11 end-to-end tests against a mock provider covering auto-provision,
+- `OidcFlowIntegrationTest` — 16 end-to-end tests against a mock provider covering auto-provision,
   state and exchange-code replay, nonce mismatch, tenant mismatch, unverified email, unsigned
   tokens, `LINK_ONLY`, explicit linking and unlinking, the no-email-claim rule, the password-lockout
-  guard, and the last-federated-administrator unlink guard.
+  guard, the last-federated-administrator unlink guard, and the verified-email-domain fallback
+  (accepted, wrong domain, disagreeing hosted domain, explicit-claim precedence, duplicate-domain
+  conflict).
 - `docs/evidence/ws1-oidc-walkthrough.md` — recorded walkthrough against a live Keycloak realm:
   password sign-in, authenticated linking, `LINK_ONLY` federation, `/auth/me`, audit events, and
   session cookies.

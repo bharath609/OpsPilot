@@ -167,14 +167,23 @@ public class OidcLoginService implements OidcApi {
             } catch (OidcVerificationException ex) {
                 throw new OidcFlowException(ex.getReason(), ex.getMessage());
             }
-            if (claims.tenant() == null || !claims.tenant().trim().equalsIgnoreCase(tenantSlug)) {
-                throw new OidcFlowException("tenant_mismatch",
-                        "The identity provider account does not belong to this tenant");
-            }
             OrganizationApi.TenantView tenant = organization.requireTenant(tenantId);
             if (tenant.ssoMode() == OrganizationApi.SsoMode.DISABLED) {
                 throw new OidcFlowException("sso_disabled",
                         "Single sign-on is not enabled for this tenant");
+            }
+            String tenantClaim = claims.tenant();
+            if (tenantClaim == null || tenantClaim.isBlank()) {
+                // No tenant claim: fall back to the tenant's configured email
+                // domain. This only routes the sign-in; the account is still
+                // keyed by (issuer, subject), never by email.
+                if (!emailDomainMatches(tenant, claims)) {
+                    throw new OidcFlowException("tenant_mismatch",
+                            "The identity provider account does not belong to this tenant");
+                }
+            } else if (!tenantClaim.trim().equalsIgnoreCase(tenantSlug)) {
+                throw new OidcFlowException("tenant_mismatch",
+                        "The identity provider account does not belong to this tenant");
             }
 
             if (linkUserId != null) {
@@ -278,6 +287,30 @@ public class OidcLoginService implements OidcApi {
         return users.findById(userId)
                 .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
                 .orElseThrow(() -> ApiException.unauthorized("This account is not active"));
+    }
+
+    /**
+     * Domain fallback for providers that cannot emit a tenant claim. The email
+     * must be verified, and when the provider emits a hosted-domain claim it
+     * must agree with the configured domain.
+     */
+    private boolean emailDomainMatches(OrganizationApi.TenantView tenant,
+                                       OidcProviderClient.IdTokenClaims claims) {
+        String configured = tenant.ssoEmailDomain();
+        if (configured == null || configured.isBlank() || claims.email() == null
+                || !claims.emailVerified()) {
+            return false;
+        }
+        int at = claims.email().lastIndexOf('@');
+        if (at <= 0 || at == claims.email().length() - 1) {
+            return false;
+        }
+        String domain = claims.email().substring(at + 1).trim();
+        if (!domain.equalsIgnoreCase(configured)) {
+            return false;
+        }
+        String hosted = claims.hostedDomain();
+        return hosted == null || hosted.isBlank() || hosted.trim().equalsIgnoreCase(configured);
     }
 
     private AppUser resolveUser(OrganizationApi.TenantView tenant,

@@ -21,13 +21,15 @@ without code changes only when all of the following hold.
 | Client authentication | The token endpoint accepts `client_id` and `client_secret` in the request body (`client_secret_post`). HTTP Basic only is not supported yet. |
 | Redirect URI | Exactly the configured `OPSPILOT_OIDC_REDIRECT_URI`, e.g. `https://opspilot.example.com/api/v1/auth/oidc/callback`. |
 | Email | An `email` claim, verified (`email_verified=true`) unless `OPSPILOT_OIDC_REQUIRE_VERIFIED_EMAIL=false`. |
-| Tenant claim | A claim whose name matches `OPSPILOT_OIDC_TENANT_CLAIM` (default `tenant`) and whose value equals the OpsPilot tenant slug that started the flow. |
+| Tenant claim | A claim whose name matches `OPSPILOT_OIDC_TENANT_CLAIM` (default `tenant`) and whose value equals the OpsPilot tenant slug that started the flow. Alternatively, a verified email in the tenant's configured domain (with a matching `hd` when present). |
 | Session | No IdP-initiated (unsolicited) responses. OpsPilot always starts the flow and binds it to the browser. |
 
-The tenant claim is the hard part for consumer-style providers. OpsPilot compares it to the tenant
-slug, so the value must be a stable, human-chosen identifier such as `acme`. A provider that can only
-emit a domain or an opaque directory id needs a broker or the domain-mapping work listed in
-[`production-readiness.md`](production-readiness.md).
+The tenant claim is the preferred mapping: OpsPilot compares it to the tenant slug, so the value must
+be a stable, human-chosen identifier such as `acme`. If the provider cannot emit a claim, an
+administrator can configure one email domain per tenant instead. That fallback accepts only a
+verified email whose domain matches exactly, and it still keys the account by `(issuer, subject)`, so
+it never links or merges an account by email. Two tenants cannot claim the same domain, and an
+explicit `tenant` claim always takes precedence.
 
 ## Application settings
 
@@ -39,6 +41,7 @@ OPSPILOT_OIDC_CLIENT_SECRET=<client secret>
 OPSPILOT_OIDC_REDIRECT_URI=https://<opspilot-host>/api/v1/auth/oidc/callback
 OPSPILOT_OIDC_PROVIDER_NAME=<button label>
 OPSPILOT_OIDC_TENANT_CLAIM=tenant
+OPSPILOT_OIDC_HOSTED_DOMAIN_CLAIM=hd
 OPSPILOT_OIDC_SCOPES=openid profile email
 ```
 
@@ -79,14 +82,16 @@ the customer whether OpsPilot's own TOTP remains required.
 ## Google Workspace
 
 Direct Google OIDC does not let an application add arbitrary claims to the ID token. The only
-tenant-like signal is the `hd` (hosted domain) claim, and OpsPilot compares the tenant claim to the
-slug, not to a domain. Two options:
+tenant-like signal is the `hd` (hosted domain) claim. Two options:
 
-- **Broker (works today).** Put Keycloak, Auth0, or Entra External ID in front of Google Workspace,
-  authenticate users with Google there, and have the broker emit `tenant: <slug>`. OpsPilot then
-  talks to the broker as a normal OIDC provider.
-- **Domain mapping (not implemented).** Add a per-tenant verified domain and accept `hd` when it
-  matches. This is tracked as remaining work in `production-readiness.md`; do not claim it works.
+- **Email-domain fallback (implemented).** Set the tenant's email domain to the Google Workspace
+  domain under **Admin → Single sign-on → Email domain fallback**. Google must return a verified
+  `email` and the `hd` claim must agree when it is present. The sign-in is routed to the tenant, but
+  the account is still keyed by `(issuer, subject)`, so an existing local account is never claimed by
+  email. A domain can belong to only one tenant.
+- **Broker.** Put Keycloak, Auth0, or Entra External ID in front of Google Workspace, authenticate
+  users with Google there, and have the broker emit `tenant: <slug>`. OpsPilot then talks to the
+  broker as a normal OIDC provider.
 
 If a broker is used, apply the broker's own checklist and record which upstream provider
 authenticated the user in the audit trail.
@@ -101,6 +106,9 @@ result and the date in `docs/evidence/`.
 | Start sign-in, complete provider login | SPA receives a session; `/auth/me` shows the right tenant and roles. |
 | Decode the ID token | `iss`, `aud`, `email`, `email_verified`, and `tenant` all match expectations. |
 | Provider account with a different `tenant` claim | Rejected with `tenant_mismatch`; audit event recorded. |
+| Provider without a claim, verified email in the configured domain | Accepted into that tenant; account keyed by `(issuer, subject)`. |
+| Provider without a claim, email in another domain or unverified | Rejected with `tenant_mismatch` or `unverified_email`. |
+| Provider without a claim, `hd` disagrees with the configured domain | Rejected with `tenant_mismatch`. |
 | Unverified email | Rejected with `unverified_email`. |
 | Replay the callback URL | Rejected with `invalid_state`. |
 | Replay the SPA exchange code | Rejected; no second session. |
@@ -116,7 +124,8 @@ result and the date in `docs/evidence/`.
 
 ## Known gaps
 
-- Domain-based tenant mapping is not implemented.
+- The email-domain fallback handles one domain per tenant. Users from consumer or shared domains
+  cannot be routed this way and need a `tenant` claim.
 - HTTP Basic client authentication is not implemented; only `client_secret_post`.
 - No SAML, no IdP-initiated sign-in, no back-channel or front-channel logout propagation.
 - No automated group-to-role mapping; the tenant default role and manual role changes are used.

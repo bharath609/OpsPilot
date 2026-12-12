@@ -42,6 +42,13 @@ public class OidcProperties {
     /** Claim that carries the OpsPilot tenant slug. */
     private String tenantClaim = "tenant";
 
+    /**
+     * Claim naming the hosted email domain, used only to corroborate the
+     * domain fallback when the provider cannot emit a tenant claim. Google
+     * Workspace emits this as {@code hd}; other providers usually omit it.
+     */
+    private String hostedDomainClaim = "hd";
+
     /** Reject ID tokens whose email has not been verified by the provider. */
     private boolean requireVerifiedEmail = true;
 
@@ -148,6 +155,14 @@ public class OidcProperties {
 
     public void setTenantClaim(String tenantClaim) {
         this.tenantClaim = tenantClaim;
+    }
+
+    public String getHostedDomainClaim() {
+        return hostedDomainClaim;
+    }
+
+    public void setHostedDomainClaim(String hostedDomainClaim) {
+        this.hostedDomainClaim = hostedDomainClaim;
     }
 
     public boolean isRequireVerifiedEmail() {

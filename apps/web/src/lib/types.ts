@@ -285,6 +285,7 @@ export interface TenantView {
   ssoMode: 'DISABLED' | 'LINK_ONLY' | 'AUTO_PROVISION';
   ssoDefaultRole: string;
   passwordLoginEnabled: boolean;
+  ssoEmailDomain: string | null;
 }
 
 export interface OidcConfig {

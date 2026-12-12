@@ -42,6 +42,9 @@ public class Tenant {
     @Column(name = "password_login_enabled", nullable = false)
     private boolean passwordLoginEnabled;
 
+    @Column(name = "sso_email_domain", length = 255)
+    private String ssoEmailDomain;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -99,6 +102,10 @@ public class Tenant {
         return passwordLoginEnabled;
     }
 
+    public String getSsoEmailDomain() {
+        return ssoEmailDomain;
+    }
+
     public void setRequireMfa(boolean requireMfa, Instant now) {
         this.requireMfa = requireMfa;
         this.updatedAt = now;
@@ -109,6 +116,11 @@ public class Tenant {
         this.ssoMode = ssoMode;
         this.ssoDefaultRole = ssoDefaultRole;
         this.passwordLoginEnabled = passwordLoginEnabled;
+        this.updatedAt = now;
+    }
+
+    public void setSsoEmailDomain(String ssoEmailDomain, Instant now) {
+        this.ssoEmailDomain = ssoEmailDomain;
         this.updatedAt = now;
     }
 }

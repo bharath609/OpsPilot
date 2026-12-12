@@ -71,14 +71,33 @@ public class OrganizationService implements OrganizationApi {
                                    boolean passwordLoginEnabled) {
         Tenant tenant = tenants.findById(tenantId)
                 .orElseThrow(() -> ApiException.notFound("Tenant not found"));
+        return setSsoPolicy(tenantId, mode, defaultRole, passwordLoginEnabled,
+                tenant.getSsoEmailDomain());
+    }
+
+    @Override
+    public TenantView setSsoPolicy(UUID tenantId, SsoMode mode, String defaultRole,
+                                   boolean passwordLoginEnabled, String emailDomain) {
+        Tenant tenant = tenants.findById(tenantId)
+                .orElseThrow(() -> ApiException.notFound("Tenant not found"));
         if (mode == null) {
             throw ApiException.badRequest("SSO mode is required");
         }
         if (defaultRole == null || defaultRole.isBlank()) {
             throw ApiException.badRequest("A default role is required for auto-provisioning");
         }
+        if (emailDomain != null) {
+            tenants.findBySsoEmailDomain(emailDomain)
+                    .filter(other -> !other.getId().equals(tenantId))
+                    .ifPresent(other -> {
+                        throw ApiException.conflict(
+                                "That email domain is already claimed by tenant "
+                                        + other.getSlug());
+                    });
+        }
         tenant.setSsoPolicy(mode.name(), defaultRole.trim().toUpperCase(Locale.ROOT),
                 passwordLoginEnabled, Instant.now());
+        tenant.setSsoEmailDomain(emailDomain, Instant.now());
         return toView(tenants.save(tenant));
     }
 
@@ -143,7 +162,8 @@ public class OrganizationService implements OrganizationApi {
     private TenantView toView(Tenant tenant) {
         return new TenantView(tenant.getId(), tenant.getSlug(), tenant.getName(), tenant.getStatus(),
                 tenant.getPlan(), tenant.isRequireMfa(), parseMode(tenant.getSsoMode()),
-                tenant.getSsoDefaultRole(), tenant.isPasswordLoginEnabled());
+                tenant.getSsoDefaultRole(), tenant.isPasswordLoginEnabled(),
+                tenant.getSsoEmailDomain());
     }
 
     private SsoMode parseMode(String value) {

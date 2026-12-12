@@ -41,6 +41,7 @@ export function AdminPage() {
   const [resettingMfa, setResettingMfa] = useState<string | null>(null);
   const [ssoMode, setSsoMode] = useState<TenantView['ssoMode']>('DISABLED');
   const [ssoRole, setSsoRole] = useState('EMPLOYEE');
+  const [ssoEmailDomain, setSsoEmailDomain] = useState('');
   const [ssoPasswordLogin, setSsoPasswordLogin] = useState(true);
   const [savingSso, setSavingSso] = useState(false);
 
@@ -75,6 +76,7 @@ export function AdminPage() {
     if (tenant) {
       setSsoMode(tenant.ssoMode);
       setSsoRole(tenant.ssoDefaultRole);
+      setSsoEmailDomain(tenant.ssoEmailDomain ?? '');
       setSsoPasswordLogin(tenant.passwordLoginEnabled);
     }
   }, [tenant]);
@@ -221,6 +223,7 @@ export function AdminPage() {
         mode: ssoMode,
         defaultRole: ssoRole,
         passwordLoginEnabled: ssoPasswordLogin,
+        emailDomain: ssoEmailDomain.trim() ? ssoEmailDomain.trim() : null,
       });
       setTenant(data);
     } catch (ex) {
@@ -444,6 +447,17 @@ export function AdminPage() {
                   ))}
                 </select>
               </Field>
+              <Field label="Email domain fallback (optional)">
+                <input value={ssoEmailDomain}
+                  onChange={(event) => setSsoEmailDomain(event.target.value)}
+                  placeholder="example.com"
+                  autoComplete="off" />
+              </Field>
+              <p className="muted small">
+                Use only when the provider cannot emit a <code>tenant</code> claim. A verified email
+                in this domain maps the sign-in to this tenant; the account is still keyed by the
+                provider issuer and subject, never by email.
+              </p>
               <label className="checkbox-field">
                 <input type="checkbox" checked={ssoPasswordLogin}
                   onChange={(event) => setSsoPasswordLogin(event.target.checked)} />

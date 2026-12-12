@@ -149,12 +149,14 @@ public class OidcProviderClient {
                         "The identity provider has not verified this email address");
             }
             String tenant = claims.get(properties.getTenantClaim(), String.class);
+            String hostedDomain = claims.get(properties.getHostedDomainClaim(), String.class);
             String localPart = email == null || email.isBlank() ? null
                     : email.substring(0, email.indexOf('@') > 0 ? email.indexOf('@') : email.length());
             String displayName = firstNonBlank(claims.get("name", String.class),
                     claims.get("preferred_username", String.class), localPart);
             return new IdTokenClaims(issuer, subject, email, emailVerified, displayName, tenant,
-                    toInstant(claims.getIssuedAt()), toInstant(claims.getExpiration()));
+                    hostedDomain, toInstant(claims.getIssuedAt()),
+                    toInstant(claims.getExpiration()));
         } catch (OidcVerificationException ex) {
             throw ex;
         } catch (JwtException | IllegalArgumentException ex) {
@@ -315,8 +317,8 @@ public class OidcProviderClient {
     }
 
     public record IdTokenClaims(String issuer, String subject, String email, boolean emailVerified,
-                                String displayName, String tenant, Instant issuedAt,
-                                Instant expiresAt) {
+                                String displayName, String tenant, String hostedDomain,
+                                Instant issuedAt, Instant expiresAt) {
     }
 
     /** Visible for tests. */

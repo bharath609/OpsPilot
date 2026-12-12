@@ -1,5 +1,6 @@
 package com.opspilot.app.oidc;
 
+import com.opspilot.common.error.ApiException;
 import com.opspilot.identity.api.IdentityApi;
 import com.opspilot.organization.api.OrganizationApi;
 import org.junit.jupiter.api.AfterAll;
@@ -28,6 +29,7 @@ import java.util.UUID;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -120,7 +122,7 @@ class OidcFlowIntegrationTest {
         Flow flow = begin(tenant.slug());
         String code = "code-" + UUID.randomUUID();
         IDP.issue(code, new MockOidcServer.TokenSpec("subject-" + UUID.randomUUID(),
-                "nonce-" + UUID.randomUUID() + "@example.test", true, tenant.slug(),
+                "nonce-" + UUID.randomUUID() + "@example.test", true, tenant.slug(), null,
                 "not-the-issued-nonce", flow.challenge(), Instant.now().plusSeconds(300),
                 null, false));
 
@@ -136,6 +138,77 @@ class OidcFlowIntegrationTest {
                 "cross-tenant-" + suffix + "@example.test", true);
 
         assertEquals("tenant_mismatch", ssoError(callback(flow, code)));
+    }
+
+    @Test
+    void emailDomainFallbackProvisionsWhenTheProviderCannotEmitATenantClaim() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String domain = "fallback-" + suffix + ".test";
+        OrganizationApi.TenantView tenant =
+                tenantWithDomain(OrganizationApi.SsoMode.AUTO_PROVISION, domain);
+        String email = "user-" + suffix + "@" + domain;
+        Flow flow = begin(tenant.slug());
+
+        JsonNode session = exchange(ssoCode(callback(flow,
+                issueWithoutTenant(flow, email, true, domain))));
+
+        assertEquals(email, session.at("/user/email").asText(),
+                "a verified email in the configured domain routes to the tenant");
+        assertEquals(tenant.slug(), session.at("/user/tenantSlug").asText());
+    }
+
+    @Test
+    void emailDomainFallbackRejectsAnotherDomain() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String domain = "allowed-" + suffix + ".test";
+        OrganizationApi.TenantView tenant =
+                tenantWithDomain(OrganizationApi.SsoMode.AUTO_PROVISION, domain);
+        Flow flow = begin(tenant.slug());
+
+        assertEquals("tenant_mismatch", ssoError(callback(flow,
+                issueWithoutTenant(flow, "user-" + suffix + "@elsewhere.test", true, null))));
+    }
+
+    @Test
+    void emailDomainFallbackRejectsADisagreeingHostedDomain() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String domain = "hosted-" + suffix + ".test";
+        OrganizationApi.TenantView tenant =
+                tenantWithDomain(OrganizationApi.SsoMode.AUTO_PROVISION, domain);
+        Flow flow = begin(tenant.slug());
+
+        assertEquals("tenant_mismatch", ssoError(callback(flow,
+                issueWithoutTenant(flow, "user-" + suffix + "@" + domain, true,
+                        "attacker-" + suffix + ".test"))));
+    }
+
+    @Test
+    void anExplicitTenantClaimIsNeverOverriddenByTheEmailDomain() throws Exception {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String domain = "explicit-" + suffix + ".test";
+        OrganizationApi.TenantView tenant =
+                tenantWithDomain(OrganizationApi.SsoMode.AUTO_PROVISION, domain);
+        Flow flow = begin(tenant.slug());
+
+        String code = issue(flow, "some-other-tenant", "subject-" + suffix,
+                "user-" + suffix + "@" + domain, true);
+        assertEquals("tenant_mismatch", ssoError(callback(flow, code)),
+                "an explicit claim must not fall back to the email domain");
+    }
+
+    @Test
+    void twoTenantsCannotClaimTheSameEmailDomain() {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        String domain = "shared-" + suffix + ".test";
+        tenantWithDomain(OrganizationApi.SsoMode.AUTO_PROVISION, domain);
+        OrganizationApi.TenantView second = organization.createTenant(
+                "sso-second-" + suffix, "SSO Second " + suffix, "BUSINESS");
+
+        ApiException conflict = assertThrows(ApiException.class, () ->
+                organization.setSsoPolicy(second.id(), OrganizationApi.SsoMode.AUTO_PROVISION,
+                        "EMPLOYEE", true, domain));
+        assertTrue(conflict.getMessage().contains("already claimed"),
+                conflict.getMessage());
     }
 
     @Test
@@ -156,7 +229,7 @@ class OidcFlowIntegrationTest {
         Flow flow = begin(tenant.slug());
         String code = "code-" + UUID.randomUUID();
         IDP.issue(code, new MockOidcServer.TokenSpec("subject-" + suffix,
-                "unsigned-" + suffix + "@example.test", true, tenant.slug(), flow.nonce(),
+                "unsigned-" + suffix + "@example.test", true, tenant.slug(), null, flow.nonce(),
                 flow.challenge(), Instant.now().plusSeconds(300), null, true));
 
         assertEquals("invalid_id_token", ssoError(callback(flow, code)));
@@ -291,11 +364,15 @@ class OidcFlowIntegrationTest {
         assertEquals(403, forbidden.statusCode(),
                 "only administrators may change the federation policy");
 
+        String fallbackDomain = "Guard-" + suffix + ".Test";
         HttpResponse<String> enabled = putJson("/api/v1/tenant/sso-policy", Map.of(
                 "mode", "AUTO_PROVISION", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", true), adminToken);
+                "passwordLoginEnabled", true, "emailDomain", fallbackDomain), adminToken);
         assertEquals(200, enabled.statusCode(), enabled.body());
         assertEquals("AUTO_PROVISION", json.readTree(enabled.body()).get("ssoMode").asText());
+        assertEquals(fallbackDomain.toLowerCase(),
+                json.readTree(enabled.body()).get("ssoEmailDomain").asText(),
+                "the admin API normalizes the configured domain to lowercase");
 
         HttpResponse<String> blocked = putJson("/api/v1/tenant/sso-policy", Map.of(
                 "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
@@ -359,6 +436,14 @@ class OidcFlowIntegrationTest {
         return organization.setSsoPolicy(created.id(), mode, "EMPLOYEE", true);
     }
 
+    private OrganizationApi.TenantView tenantWithDomain(OrganizationApi.SsoMode mode,
+                                                        String domain) {
+        String suffix = UUID.randomUUID().toString().substring(0, 8);
+        OrganizationApi.TenantView created = organization.createTenant(
+                "sso-" + suffix, "SSO " + suffix, "BUSINESS");
+        return organization.setSsoPolicy(created.id(), mode, "EMPLOYEE", true, domain);
+    }
+
     private Flow begin(String tenantSlug) throws Exception {
         HttpResponse<String> response = get("/api/v1/auth/oidc/start?tenant="
                 + URLEncoder.encode(tenantSlug, StandardCharsets.UTF_8), null, Map.of());
@@ -397,8 +482,17 @@ class OidcFlowIntegrationTest {
     private String issue(Flow flow, String tenantSlug, String subject, String email,
                          boolean verified) {
         String code = "code-" + UUID.randomUUID();
-        IDP.issue(code, new MockOidcServer.TokenSpec(subject, email, verified, tenantSlug,
+        IDP.issue(code, new MockOidcServer.TokenSpec(subject, email, verified, tenantSlug, null,
                 flow.nonce(), flow.challenge(), Instant.now().plusSeconds(300), null, false));
+        return code;
+    }
+
+    private String issueWithoutTenant(Flow flow, String email, boolean verified,
+                                      String hostedDomain) {
+        String code = "code-" + UUID.randomUUID();
+        IDP.issue(code, new MockOidcServer.TokenSpec("subject-" + UUID.randomUUID(), email,
+                verified, null, hostedDomain, flow.nonce(), flow.challenge(),
+                Instant.now().plusSeconds(300), null, false));
         return code;
     }
 
