@@ -75,7 +75,9 @@ Exit criteria:
       `(issuer, subject)`, so it is not email linking.
 - [x] Admin can disable local passwords for a tenant after SSO is proven
       (`disablingPasswordsRequiresALinkedAdministrator`).
-- [ ] Step-up authentication for sensitive admin actions.
+- [x] Step-up authentication for sensitive admin actions: tenant MFA/SSO policy changes and
+      administrative MFA resets require a short-lived confirmation token from
+      `POST /api/v1/auth/step-up`.
 - [ ] WAF/edge proxy in front of the app with rate limits, body limits, and TLS.
 - [ ] ZAP baseline scan with no high findings.
 
@@ -148,10 +150,15 @@ Implemented:
    provider-outage recovery path. `scripts/break-glass-drill.py` rehearses it against PostgreSQL and
    the local Keycloak fixture; the transcript is in
    [`evidence/ws1-break-glass-drill.md`](evidence/ws1-break-glass-drill.md).
+10. **Step-up confirmation** — `POST /api/v1/auth/step-up` re-confirms the signed-in account before a
+    sensitive change. Tenant MFA/SSO policy changes reject an unconfirmed request with
+    `step_up_required`; the Admin page asks for the password or authenticator code first. Covered by
+    `stepUpConfirmsTheAccountAndCannotBeUsedAsAnAccessToken`,
+    `limitsStepUpConfirmationAttempts`, and the confirmation assertions in
+    `OidcFlowIntegrationTest`.
 
 Remaining in WS1:
 
-- [ ] Step-up authentication for sensitive tenant and identity-policy changes (tracked in M2).
 - [ ] Production identity provider onboarding, which requires a customer-owned tenant.
 
 Acceptance test: a user with no local password signs in through Keycloak, lands in the correct

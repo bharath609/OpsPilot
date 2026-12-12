@@ -57,6 +57,12 @@ Key rules:
 9. **Unlinking is self-service but guarded.** The signed-in user can detach federated identities from
    the Security page. The API refuses when that would leave a tenant with password login disabled and
    no other administrator who has completed a federated sign-in. Unlink is audited.
+10. **Sensitive actions require recent re-authentication.** Changing the tenant MFA or SSO policy and
+    resetting another account's second factor require a short-lived step-up token obtained from
+    `POST /api/v1/auth/step-up`. An account with MFA enabled confirms with a TOTP or recovery code;
+    otherwise it confirms with the account password. The token is bound to the user and tenant,
+    carries no roles, expires after five minutes by default, and is rejected as an access token.
+    Confirmation attempts are rate limited together with the other credential endpoints.
 
 ## Alternatives considered
 
@@ -97,6 +103,8 @@ Key rules:
   subject are rejected and audited.
 - Disabling SSO for a tenant immediately blocks new federated logins without affecting existing
   refresh tokens.
+- A sensitive tenant-policy change or administrative MFA reset is refused without a recent
+  confirmation, and a step-up token cannot authenticate an API request.
 - The flow is covered by automated tests and a recorded local walkthrough.
 
 ## Evidence
@@ -113,7 +121,14 @@ Key rules:
 - `docs/evidence/ws1-break-glass-drill.md` — recorded provider-outage drill: the tenant is locked
   out, an operator re-enables local passwords for that tenant in the database, access returns, and
   the policy is restored once the provider is back.
-- `platform/keycloak/` — reproducible local realm with tenant attributes and PKCE `S256`.
+- `AbstractApiIntegrationTest.stepUpConfirmsTheAccountAndCannotBeUsedAsAnAccessToken` — the
+  confirmation endpoint rejects a wrong secret, issues a short-lived token, rejects that token as
+  bearer credentials, and rejects an access token used as a confirmation.
+- `LoginRateLimitFilterTest.limitsStepUpConfirmationAttempts` — the confirmation endpoint shares the
+  credential rate limiter.
+- `docs/evidence/ws1-step-up.md` — recorded automated run, audit events, and a browser check for the
+  step-up control.
+- `platform/keycloak/` - reproducible local realm with tenant attributes and PKCE `S256`.
 
 This evidence is local and test-based. A production identity provider, customer-owned tenant, and
 external authentication review remain external prerequisites.

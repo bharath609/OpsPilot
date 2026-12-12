@@ -1,6 +1,7 @@
 package com.opspilot.identity.api;
 
 import com.opspilot.common.error.ApiException;
+import com.opspilot.audit.api.AuditService;
 import com.opspilot.identity.domain.AppUser;
 import com.opspilot.identity.domain.MfaChallenge;
 import com.opspilot.identity.domain.MfaRecoveryCode;
@@ -55,6 +56,7 @@ public class AuthService {
     private final OrganizationApi organization;
     private final PasswordEncoder passwordEncoder;
     private final TokenIssuer tokenIssuer;
+    private final AuditService audit;
     private final TotpService totp;
     private final Clock clock;
     private final int maxFailedAttempts;
@@ -66,7 +68,7 @@ public class AuthService {
     public AuthService(AppUserRepository users, RefreshTokenRepository refreshTokens,
                        MfaChallengeRepository challenges, MfaRecoveryCodeRepository recoveryCodes,
                        OrganizationApi organization, PasswordEncoder passwordEncoder,
-                       TokenIssuer tokenIssuer, TotpService totp, Clock clock,
+                       TokenIssuer tokenIssuer, AuditService audit, TotpService totp, Clock clock,
                        @Value("${opspilot.auth.max-failed-attempts:5}") int maxFailedAttempts,
                        @Value("${opspilot.auth.lock-duration:PT15M}") Duration lockDuration,
                        @Value("${opspilot.mfa.challenge-ttl:PT5M}") Duration mfaChallengeTtl,
@@ -79,6 +81,7 @@ public class AuthService {
         this.organization = organization;
         this.passwordEncoder = passwordEncoder;
         this.tokenIssuer = tokenIssuer;
+        this.audit = audit;
         this.totp = totp;
         this.clock = clock;
         this.maxFailedAttempts = maxFailedAttempts;
@@ -120,6 +123,47 @@ public class AuthService {
         user.recordSuccessfulLogin(now);
         users.save(user);
         return authenticated(user, now);
+    }
+
+    /**
+     * Re-confirms the signed-in user before a sensitive action and returns a
+     * short-lived step-up token. An account with MFA enabled proves possession
+     * of the second factor; otherwise the account password is required. A
+     * tenant policy that disables password sign-in does not block this check:
+     * it confirms the person at the keyboard, it does not create a session.
+     */
+    @Transactional(noRollbackFor = ApiException.class)
+    public StepUpGrant stepUp(UUID tenantId, UUID userId, String secret) {
+        Instant now = clock.instant();
+        AppUser user = users.findByTenantIdAndId(tenantId, userId)
+                .filter(candidate -> "ACTIVE".equals(candidate.getStatus()))
+                .orElseThrow(() -> ApiException.unauthorized("Account is not active"));
+        if (user.isLocked(now)) {
+            throw ApiException.unauthorized("Account is temporarily locked");
+        }
+        boolean valid;
+        if (user.isMfaEnabled()) {
+            valid = secret != null && !secret.isBlank()
+                    && (totp.verify(user.getMfaSecret(), secret, now)
+                            || consumeRecoveryCode(tenantId, userId, secret, now));
+        } else {
+            valid = secret != null && !secret.isBlank()
+                    && passwordEncoder.matches(secret, user.getPasswordHash());
+        }
+        if (!valid) {
+            user.recordFailedLogin(now, maxFailedAttempts, lockDuration);
+            users.save(user);
+            audit.record(tenantId, "auth.step_up.reject", "user", userId,
+                    "Sensitive-action confirmation failed");
+            throw ApiException.unauthorized(user.isMfaEnabled()
+                    ? "Invalid authentication code" : "Invalid password");
+        }
+        user.recordSuccessfulLogin(now);
+        users.save(user);
+        audit.record(tenantId, "auth.step_up", "user", userId,
+                "Sensitive-action confirmation succeeded");
+        return new StepUpGrant(tokenIssuer.issueStepUp(userId, tenantId, now),
+                tokenIssuer.stepUpTtlSeconds());
     }
 
     /**
@@ -483,6 +527,9 @@ public class AuthService {
         static LoginResult mfaEnrollmentRequired(String mfaToken) {
             return new LoginResult(null, 0, null, null, false, true, mfaToken);
         }
+    }
+
+    public record StepUpGrant(String stepUpToken, long expiresInSeconds) {
     }
 
     public record EnrollmentCompleted(LoginResult login, List<String> recoveryCodes) {

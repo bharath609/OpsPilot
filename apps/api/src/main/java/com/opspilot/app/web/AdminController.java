@@ -1,5 +1,6 @@
 package com.opspilot.app.web;
 
+import com.opspilot.app.security.StepUpGuard;
 import com.opspilot.audit.api.AuditService;
 import com.opspilot.common.error.ApiException;
 import com.opspilot.common.security.CurrentUser;
@@ -16,6 +17,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -39,16 +41,18 @@ public class AdminController {
     private final AuthService authService;
     private final AuditService audit;
     private final OidcApi oidc;
+    private final StepUpGuard stepUpGuard;
 
     public AdminController(IdentityApi identity, IdentityService identityService,
                            OrganizationApi organization, AuthService authService,
-                           AuditService audit, OidcApi oidc) {
+                           AuditService audit, OidcApi oidc, StepUpGuard stepUpGuard) {
         this.identity = identity;
         this.identityService = identityService;
         this.organization = organization;
         this.authService = authService;
         this.audit = audit;
         this.oidc = oidc;
+        this.stepUpGuard = stepUpGuard;
     }
 
     @GetMapping("/users")
@@ -130,11 +134,13 @@ public class AdminController {
      * themselves out of their own tenant.
      */
     @PutMapping("/tenant/mfa-policy")
-    public OrganizationApi.TenantView updateMfaPolicy(@RequestBody MfaPolicyRequest request) {
+    public OrganizationApi.TenantView updateMfaPolicy(@RequestBody MfaPolicyRequest request,
+            @RequestHeader(value = "X-Step-Up-Token", required = false) String stepUpToken) {
         CurrentUser caller = CurrentUserContext.require();
         if (!caller.isAdmin()) {
             throw ApiException.forbidden("Only tenant administrators may change the MFA policy");
         }
+        stepUpGuard.require(caller, stepUpToken);
         UUID tenantId = TenantContext.require();
         if (request.requireMfa() && !authService.mfaStatus(tenantId, caller.id()).enabled()) {
             throw ApiException.badRequest(
@@ -152,11 +158,13 @@ public class AdminController {
      * identity, so a provider outage cannot lock everybody out.
      */
     @PutMapping("/tenant/sso-policy")
-    public OrganizationApi.TenantView updateSsoPolicy(@RequestBody SsoPolicyRequest request) {
+    public OrganizationApi.TenantView updateSsoPolicy(@RequestBody SsoPolicyRequest request,
+            @RequestHeader(value = "X-Step-Up-Token", required = false) String stepUpToken) {
         CurrentUser caller = CurrentUserContext.require();
         if (!caller.isAdmin()) {
             throw ApiException.forbidden("Only tenant administrators may change the SSO policy");
         }
+        stepUpGuard.require(caller, stepUpToken);
         UUID tenantId = TenantContext.require();
         if (request.mode() == null || request.mode().isBlank()) {
             throw ApiException.badRequest("SSO mode is required");
@@ -211,11 +219,13 @@ public class AdminController {
      * audited and revokes the target's refresh tokens.
      */
     @PostMapping("/users/{id}/mfa/reset")
-    public ResponseEntity<Void> resetMfa(@PathVariable UUID id) {
+    public ResponseEntity<Void> resetMfa(@PathVariable UUID id,
+            @RequestHeader(value = "X-Step-Up-Token", required = false) String stepUpToken) {
         CurrentUser caller = CurrentUserContext.require();
         if (!caller.isAdmin()) {
             throw ApiException.forbidden("Only tenant administrators may reset two-factor authentication");
         }
+        stepUpGuard.require(caller, stepUpToken);
         UUID tenantId = TenantContext.require();
         authService.resetMfa(tenantId, id);
         audit.record("user.mfa.reset", "user", id,

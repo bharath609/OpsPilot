@@ -388,8 +388,14 @@ abstract class AbstractApiIntegrationTest {
         assertEquals(HttpStatus.FORBIDDEN, forbidden.getStatusCode(),
                 "non-admins must not reset another user's second factor");
 
-        ResponseEntity<JsonNode> reset = post("/api/v1/users/" + targetId + "/mfa/reset",
+        ResponseEntity<JsonNode> unconfirmed = post("/api/v1/users/" + targetId + "/mfa/reset",
                 adminToken, null, Map.of());
+        assertEquals(HttpStatus.FORBIDDEN, unconfirmed.getStatusCode(),
+                "an administrator must confirm the reset before it happens");
+        assertEquals("step_up_required", unconfirmed.getBody().get("code").asText());
+
+        ResponseEntity<JsonNode> reset = postWithStepUp("/api/v1/users/" + targetId + "/mfa/reset",
+                adminToken, null, Map.of(), stepUp(adminToken, PASSWORD));
         assertEquals(HttpStatus.NO_CONTENT, reset.getStatusCode());
 
         JsonNode afterReset = login("acme", "agent2@acme.test");
@@ -406,6 +412,33 @@ abstract class AbstractApiIntegrationTest {
     }
 
     @Test
+    void stepUpConfirmsTheAccountAndCannotBeUsedAsAnAccessToken() {
+        String adminToken = login("acme", "admin@acme.test").get("accessToken").asText();
+
+        ResponseEntity<JsonNode> wrong = post("/api/v1/auth/step-up", adminToken, null,
+                Map.of("secret", "wrong-password"));
+        assertEquals(HttpStatus.UNAUTHORIZED, wrong.getStatusCode());
+
+        ResponseEntity<JsonNode> granted = post("/api/v1/auth/step-up", adminToken, null,
+                Map.of("secret", PASSWORD));
+        assertEquals(HttpStatus.OK, granted.getStatusCode(), granted.getBody().toString());
+        String stepUpToken = granted.getBody().get("stepUpToken").asText();
+        assertFalse(stepUpToken.isBlank());
+        assertTrue(granted.getBody().get("expiresInSeconds").asLong() > 0);
+
+        assertEquals(HttpStatus.UNAUTHORIZED, get("/api/v1/auth/me", stepUpToken).getStatusCode(),
+                "a step-up token must not authenticate a request");
+
+        ResponseEntity<JsonNode> accessTokenAsConfirmation = put("/api/v1/tenant/sso-policy",
+                adminToken,
+                Map.of("mode", "DISABLED", "defaultRole", "EMPLOYEE",
+                        "passwordLoginEnabled", true),
+                adminToken);
+        assertEquals(HttpStatus.FORBIDDEN, accessTokenAsConfirmation.getStatusCode(),
+                "an access token must not stand in for a step-up token");
+    }
+
+    @Test
     void tenantMfaPolicyForcesEnrollmentForAccountsWithoutASecondFactor() {
         String suffix = UUID.randomUUID().toString().substring(0, 8);
         String slug = "policy-" + suffix;
@@ -418,7 +451,7 @@ abstract class AbstractApiIntegrationTest {
 
         String adminToken = login(slug, adminEmail).get("accessToken").asText();
         ResponseEntity<JsonNode> blocked = put("/api/v1/tenant/mfa-policy", adminToken,
-                Map.of("requireMfa", true));
+                Map.of("requireMfa", true), stepUp(adminToken, PASSWORD));
         assertEquals(HttpStatus.BAD_REQUEST, blocked.getStatusCode(),
                 "an administrator without MFA must not be able to require it for the tenant");
 
@@ -430,7 +463,8 @@ abstract class AbstractApiIntegrationTest {
         assertEquals(HttpStatus.OK, activated.getStatusCode());
 
         ResponseEntity<JsonNode> policy = put("/api/v1/tenant/mfa-policy", adminToken,
-                Map.of("requireMfa", true));
+                Map.of("requireMfa", true),
+                stepUp(adminToken, totp.generateCode(adminSecret, Instant.now())));
         try {
             assertEquals(HttpStatus.OK, policy.getStatusCode());
             assertTrue(policy.getBody().get("requireMfa").asBoolean());
@@ -478,7 +512,8 @@ abstract class AbstractApiIntegrationTest {
             assertTrue(nextLogin.getBody().get("mfaRequired").asBoolean());
             assertNotNull(nextLogin.getBody().get("mfaToken"));
         } finally {
-            put("/api/v1/tenant/mfa-policy", adminToken, Map.of("requireMfa", false));
+            put("/api/v1/tenant/mfa-policy", adminToken, Map.of("requireMfa", false),
+                    stepUp(adminToken, totp.generateCode(adminSecret, Instant.now())));
         }
     }
 
@@ -536,10 +571,38 @@ abstract class AbstractApiIntegrationTest {
     }
 
     private ResponseEntity<JsonNode> put(String path, String token, Object body) {
+        return put(path, token, body, null);
+    }
+
+    private ResponseEntity<JsonNode> put(String path, String token, Object body,
+                                         String stepUpToken) {
         HttpHeaders headers = new HttpHeaders();
         headers.setContentType(MediaType.APPLICATION_JSON);
         headers.setBearerAuth(token);
+        if (stepUpToken != null) {
+            headers.set("X-Step-Up-Token", stepUpToken);
+        }
         String payload = json.writeValueAsString(body);
         return rest.exchange(path, HttpMethod.PUT, new HttpEntity<>(payload, headers), JsonNode.class);
+    }
+
+    private ResponseEntity<JsonNode> postWithStepUp(String path, String token, String ifMatch,
+                                                    Object body, String stepUpToken) {
+        HttpHeaders headers = new HttpHeaders();
+        headers.setContentType(MediaType.APPLICATION_JSON);
+        headers.setBearerAuth(token);
+        headers.set("X-Step-Up-Token", stepUpToken);
+        if (ifMatch != null) {
+            headers.set(HttpHeaders.IF_MATCH, ifMatch);
+        }
+        String payload = json.writeValueAsString(body);
+        return rest.exchange(path, HttpMethod.POST, new HttpEntity<>(payload, headers), JsonNode.class);
+    }
+
+    private String stepUp(String token, String secret) {
+        ResponseEntity<JsonNode> response = post("/api/v1/auth/step-up", token, null,
+                Map.of("secret", secret));
+        assertEquals(HttpStatus.OK, response.getStatusCode(), () -> "step-up failed: " + response.getBody());
+        return response.getBody().get("stepUpToken").asText();
     }
 }

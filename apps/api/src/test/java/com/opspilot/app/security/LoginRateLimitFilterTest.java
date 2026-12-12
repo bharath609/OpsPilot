@@ -74,6 +74,21 @@ class LoginRateLimitFilterTest {
                 "OIDC start writes state rows and must be rate limited");
     }
 
+    @Test
+    void limitsStepUpConfirmationAttempts() throws Exception {
+        LoginRateLimitFilter filter = new LoginRateLimitFilter(
+                json, meterRegistry, clientIpResolver, new InMemoryRateLimitStore(clock), clock,
+                100, 100, 2, 100);
+
+        assertEquals(HttpStatus.OK.value(),
+                invoke(filter, "/api/v1/auth/step-up").getStatus());
+        assertEquals(HttpStatus.OK.value(),
+                invoke(filter, "/api/v1/auth/step-up").getStatus());
+        assertEquals(HttpStatus.TOO_MANY_REQUESTS.value(),
+                invoke(filter, "/api/v1/auth/step-up").getStatus(),
+                "step-up confirms a password and must be rate limited");
+    }
+
     private MockHttpServletResponse invoke(LoginRateLimitFilter filter, String path) throws Exception {
         return invoke(filter, "POST", path);
     }

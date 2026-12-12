@@ -67,6 +67,21 @@ public class AuthController {
     }
 
     /**
+     * Re-confirms the signed-in user for sensitive actions. The response is a
+     * short-lived token that only the step-up guard accepts; it is never an
+     * access token.
+     */
+    @PostMapping("/step-up")
+    public StepUpResponse stepUp(@Valid @RequestBody StepUpRequest request,
+                                 HttpServletRequest httpRequest) {
+        originGuard.check(httpRequest);
+        CurrentUser caller = CurrentUserContext.require();
+        AuthService.StepUpGrant grant =
+                authService.stepUp(caller.tenantId(), caller.id(), request.secret());
+        return new StepUpResponse(grant.stepUpToken(), grant.expiresInSeconds());
+    }
+
+    /**
      * Starts forced enrollment for a tenant that requires MFA. The caller holds
      * only the short-lived enrollment challenge, not an access token.
      */
@@ -215,6 +230,12 @@ public class AuthController {
     }
 
     public record CsrfResponse(String token) {
+    }
+
+    public record StepUpRequest(@NotBlank String secret) {
+    }
+
+    public record StepUpResponse(String stepUpToken, long expiresInSeconds) {
     }
 
     public record MfaVerifyRequest(@NotBlank String mfaToken, @NotBlank String code) {

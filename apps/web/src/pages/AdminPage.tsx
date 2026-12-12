@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { apiGet, apiPost, apiPut, can, getMfaStatus } from '../lib/api';
+import { apiGet, apiPost, apiPostWithStepUp, apiPut, can, getMfaStatus, stepUp } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { formatDay } from '../lib/format';
 import type { AdminUser, MfaStatus, TeamView, TenantView } from '../lib/types';
@@ -44,6 +44,7 @@ export function AdminPage() {
   const [ssoEmailDomain, setSsoEmailDomain] = useState('');
   const [ssoPasswordLogin, setSsoPasswordLogin] = useState(true);
   const [savingSso, setSavingSso] = useState(false);
+  const [stepUpSecret, setStepUpSecret] = useState('');
 
   const isAdmin = user?.roles.includes('ADMIN') ?? false;
   const manageTeams = can(user, 'team:manage');
@@ -178,10 +179,14 @@ export function AdminPage() {
     if (!confirmed) {
       return;
     }
+    const token = await confirmSensitiveAction();
+    if (!token) {
+      return;
+    }
     setResettingMfa(candidate.id);
     setError(null);
     try {
-      await apiPost<void>(`/users/${candidate.id}/mfa/reset`);
+      await apiPostWithStepUp<void>(`/users/${candidate.id}/mfa/reset`, null, token);
       setUsers((current) => current?.map((row) => (
         row.id === candidate.id ? { ...row, mfaEnabled: false } : row
       )) ?? current);
@@ -202,10 +207,14 @@ export function AdminPage() {
     if (!confirmed) {
       return;
     }
+    const token = await confirmSensitiveAction();
+    if (!token) {
+      return;
+    }
     setSavingPolicy(true);
     setError(null);
     try {
-      const { data } = await apiPut<TenantView>('/tenant/mfa-policy', { requireMfa });
+      const { data } = await apiPut<TenantView>('/tenant/mfa-policy', { requireMfa }, token);
       setTenant(data);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to update the MFA policy');
@@ -216,6 +225,10 @@ export function AdminPage() {
 
   async function saveSsoPolicy(event: React.FormEvent) {
     event.preventDefault();
+    const token = await confirmSensitiveAction();
+    if (!token) {
+      return;
+    }
     setSavingSso(true);
     setError(null);
     try {
@@ -224,12 +237,27 @@ export function AdminPage() {
         defaultRole: ssoRole,
         passwordLoginEnabled: ssoPasswordLogin,
         emailDomain: ssoEmailDomain.trim() ? ssoEmailDomain.trim() : null,
-      });
+      }, token);
       setTenant(data);
     } catch (ex) {
       setError(ex instanceof Error ? ex.message : 'Unable to update the SSO policy');
     } finally {
       setSavingSso(false);
+    }
+  }
+
+  async function confirmSensitiveAction(): Promise<string | null> {
+    if (!stepUpSecret.trim()) {
+      setError('Confirm your password or authenticator code before changing security settings.');
+      return null;
+    }
+    try {
+      const { data } = await stepUp(stepUpSecret.trim());
+      setStepUpSecret('');
+      return data.stepUpToken;
+    } catch (ex) {
+      setError(ex instanceof Error ? ex.message : 'Unable to confirm your identity');
+      return null;
     }
   }
 
@@ -383,6 +411,23 @@ export function AdminPage() {
             <div><span>Teams</span><strong>{teams.length}</strong></div>
             <div><span>Today</span><strong>{formatDay(new Date().toISOString())}</strong></div>
           </div>
+          {isAdmin && (
+            <div className="form-stack">
+              <Field label="Confirm sensitive changes">
+                <input type="password" value={stepUpSecret}
+                  onChange={(event) => setStepUpSecret(event.target.value)}
+                  placeholder="Password or authenticator code"
+                  autoComplete="current-password" />
+              </Field>
+              <p className="muted small">
+                Required before changing tenant security policies or resetting another account's
+                MFA. With MFA enabled, enter an authenticator or recovery code instead of the
+                password. Accounts created by single sign-on have no local password; enable
+                two-factor authentication on the Security page to confirm sensitive changes.
+                The confirmation is used once and expires after five minutes.
+              </p>
+            </div>
+          )}
           <div className="policy-row">
             <div>
               <p className="eyebrow">Second factor</p>

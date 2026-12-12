@@ -36,6 +36,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
     private static final String OIDC_START_PATH = "/api/v1/auth/oidc/start";
     private static final String OIDC_LINK_START_PATH = "/api/v1/auth/oidc/link/start";
     private static final String OIDC_EXCHANGE_PATH = "/api/v1/auth/oidc/exchange";
+    private static final String STEP_UP_PATH = "/api/v1/auth/step-up";
     private static final Duration WINDOW = Duration.ofMinutes(1);
 
     private final ObjectMapper objectMapper;
@@ -81,7 +82,8 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
         return !LOGIN_PATH.equals(path) && !REFRESH_PATH.equals(path)
                 && !MFA_VERIFY_PATH.equals(path)
                 && !MFA_ENROLL_START_PATH.equals(path)
-                && !MFA_ENROLL_COMPLETE_PATH.equals(path);
+                && !MFA_ENROLL_COMPLETE_PATH.equals(path)
+                && !STEP_UP_PATH.equals(path);
     }
 
     @Override
@@ -92,8 +94,7 @@ public class LoginRateLimitFilter extends OncePerRequestFilter {
                 : REFRESH_PATH.equals(endpoint) ? refreshLimit
                 : OIDC_START_PATH.equals(endpoint) || OIDC_LINK_START_PATH.equals(endpoint)
                         || OIDC_EXCHANGE_PATH.equals(endpoint)
-                        ? oidcLimit : mfaLimit;
-        Instant now = clock.instant();
+                        ? oidcLimit : mfaLimit;        Instant now = clock.instant();
         String key = endpoint + "|" + clientIpResolver.resolve(request);
 
         RateLimitStore.Counter counter = rateLimitStore.increment(key, WINDOW);

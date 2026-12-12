@@ -150,8 +150,29 @@ export function apiPatch<T>(path: string, body?: unknown): Promise<ApiResult<T>>
   return send<T>(path, { method: 'PATCH', body });
 }
 
-export function apiPut<T>(path: string, body?: unknown): Promise<ApiResult<T>> {
-  return send<T>(path, { method: 'PUT', body });
+export function apiPut<T>(path: string, body?: unknown, stepUpToken?: string): Promise<ApiResult<T>> {
+  const headers: Record<string, string> = {};
+  if (stepUpToken) {
+    headers['X-Step-Up-Token'] = stepUpToken;
+  }
+  return send<T>(path, { method: 'PUT', body, headers });
+}
+
+export function apiPostWithStepUp<T>(
+  path: string,
+  body: unknown,
+  stepUpToken: string,
+): Promise<ApiResult<T>> {
+  return send<T>(path, {
+    method: 'POST',
+    body,
+    headers: { 'X-Step-Up-Token': stepUpToken },
+  });
+}
+
+/** Re-confirms the signed-in user and returns a short-lived step-up token. */
+export function stepUp(secret: string): Promise<ApiResult<{ stepUpToken: string; expiresInSeconds: number }>> {
+  return send('/auth/step-up', { method: 'POST', body: { secret } }, false);
 }
 
 export function apiDelete<T>(path: string): Promise<ApiResult<T>> {

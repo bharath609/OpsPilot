@@ -330,9 +330,9 @@ class OidcFlowIntegrationTest {
         signIn(tenant.slug(), firstSubject, firstEmail);
         signIn(tenant.slug(), secondSubject, secondEmail);
 
-        HttpResponse<String> locked = putJson("/api/v1/tenant/sso-policy", Map.of(
+        HttpResponse<String> locked = putSsoPolicy(firstToken, Map.of(
                 "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", false), firstToken);
+                "passwordLoginEnabled", false));
         assertEquals(200, locked.statusCode(), locked.body());
 
         assertEquals(204, delete("/api/v1/auth/oidc/link", firstToken).statusCode(),
@@ -365,24 +365,37 @@ class OidcFlowIntegrationTest {
                 "only administrators may change the federation policy");
 
         String fallbackDomain = "Guard-" + suffix + ".Test";
-        HttpResponse<String> enabled = putJson("/api/v1/tenant/sso-policy", Map.of(
+        Map<String, Object> enabledPolicy = Map.of(
                 "mode", "AUTO_PROVISION", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", true, "emailDomain", fallbackDomain), adminToken);
+                "passwordLoginEnabled", true, "emailDomain", fallbackDomain);
+        HttpResponse<String> noConfirmation = putJson("/api/v1/tenant/sso-policy",
+                enabledPolicy, adminToken);
+        assertEquals(403, noConfirmation.statusCode(),
+                "a sensitive policy change must be confirmed");
+        assertTrue(noConfirmation.body().contains("step_up_required"),
+                noConfirmation.body());
+
+        HttpResponse<String> wrongTokenKind = putJson("/api/v1/tenant/sso-policy",
+                enabledPolicy, adminToken, adminToken);
+        assertEquals(403, wrongTokenKind.statusCode(),
+                "an access token must not double as a step-up token");
+
+        HttpResponse<String> enabled = putSsoPolicy(adminToken, enabledPolicy);
         assertEquals(200, enabled.statusCode(), enabled.body());
         assertEquals("AUTO_PROVISION", json.readTree(enabled.body()).get("ssoMode").asText());
         assertEquals(fallbackDomain.toLowerCase(),
                 json.readTree(enabled.body()).get("ssoEmailDomain").asText(),
                 "the admin API normalizes the configured domain to lowercase");
 
-        HttpResponse<String> blocked = putJson("/api/v1/tenant/sso-policy", Map.of(
+        HttpResponse<String> blocked = putSsoPolicy(adminToken, Map.of(
                 "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", false), adminToken);
+                "passwordLoginEnabled", false));
         assertEquals(400, blocked.statusCode(),
                 "a tenant cannot remove its last password login without a linked admin");
 
-        HttpResponse<String> ssoOff = putJson("/api/v1/tenant/sso-policy", Map.of(
+        HttpResponse<String> ssoOff = putSsoPolicy(adminToken, Map.of(
                 "mode", "DISABLED", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", false), adminToken);
+                "passwordLoginEnabled", false));
         assertEquals(400, ssoOff.statusCode(),
                 "password login cannot be removed while single sign-on is disabled");
 
@@ -397,9 +410,9 @@ class OidcFlowIntegrationTest {
 
         // A linked identity is not enough on its own: it must have completed a
         // federated sign-in before local passwords can be removed.
-        HttpResponse<String> linkedOnly = putJson("/api/v1/tenant/sso-policy", Map.of(
+        HttpResponse<String> linkedOnly = putSsoPolicy(adminToken, Map.of(
                 "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", false), adminToken);
+                "passwordLoginEnabled", false));
         assertEquals(400, linkedOnly.statusCode(),
                 "an identity that has never completed a sign-in must not unlock lockout");
 
@@ -410,9 +423,9 @@ class OidcFlowIntegrationTest {
                 "guard-admin-subject-" + suffix, adminEmail, true)))).get("accessToken"),
                 "the linked administrator must complete a federated sign-in first");
 
-        HttpResponse<String> lockedDown = putJson("/api/v1/tenant/sso-policy", Map.of(
+        HttpResponse<String> lockedDown = putSsoPolicy(adminToken, Map.of(
                 "mode", "LINK_ONLY", "defaultRole", "EMPLOYEE",
-                "passwordLoginEnabled", false), adminToken);
+                "passwordLoginEnabled", false));
         assertEquals(200, lockedDown.statusCode(), lockedDown.body());
         assertFalse(json.readTree(lockedDown.body()).get("passwordLoginEnabled").asBoolean());
 
@@ -579,10 +592,30 @@ class OidcFlowIntegrationTest {
 
     private HttpResponse<String> putJson(String path, Object body, String bearer)
             throws Exception {
+        return putJson(path, body, bearer, null);
+    }
+
+    private HttpResponse<String> putJson(String path, Object body, String bearer,
+                                         String stepUpToken) throws Exception {
         HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(base() + path))
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)));
+        if (stepUpToken != null) {
+            builder.header("X-Step-Up-Token", stepUpToken);
+        }
         return send(builder, bearer, Map.of());
+    }
+
+    private String stepUp(String bearer, String secret) throws Exception {
+        HttpResponse<String> response = postJson("/api/v1/auth/step-up",
+                Map.of("secret", secret), bearer, Map.of());
+        assertEquals(200, response.statusCode(), response.body());
+        return json.readTree(response.body()).get("stepUpToken").asText();
+    }
+
+    private HttpResponse<String> putSsoPolicy(String bearer, Map<String, Object> body)
+            throws Exception {
+        return putJson("/api/v1/tenant/sso-policy", body, bearer, stepUp(bearer, PASSWORD));
     }
 
     private HttpResponse<String> send(HttpRequest.Builder builder, String bearer,
