@@ -226,8 +226,9 @@ product action; do not treat the manifests as a turnkey production deployment.
       (`external-secrets.example.yaml` is a template)
 - [ ] Image digest pinned in the committed manifest (the command/script is provided; digest pinning
       and rollback were rehearsed on a local kind cluster, see `docs/rehearsals.md`)
-- [ ] PostgreSQL backup restored and point-in-time recovery tested (logical dump/restore was
-      rehearsed into a disposable database; provider PITR remains untested)
+- [ ] PostgreSQL backup restored and point-in-time recovery tested against managed PostgreSQL (a
+      local WAL-archive/base-backup drill restored a deleted row; provider PITR and an off-host
+      archive remain untested)
 - [ ] Alerts routed to a real Alertmanager receiver (Prometheus → Alertmanager → local webhook was
       rehearsed; production credentials and escalation policy are still required)
 - [ ] Load test executed against a staging copy (`platform/loadtest`; a local 20-VU read-path

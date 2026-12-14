@@ -47,8 +47,9 @@ These items remain open and must not be described as completed:
 - Signature-based WAF/bot protection in front of the ingress. The compose stack now has a TLS reverse
   proxy with quotas; the demo ingress does not.
 - Secrets from a managed vault rather than a Kubernetes secret or the External Secrets template.
-- PostgreSQL point-in-time recovery and provider-side backup certification. Only logical
-  dump/restore was rehearsed.
+- PostgreSQL provider PITR and off-host backup certification. A local WAL-archive and
+  `pg_basebackup` drill restored a deleted row to a timestamp (`docs/evidence/ws3-pitr.md`), but the
+  archive is on the same host and no managed database was restored.
 - Managed Redis with HA/failover. Only a single local Redis and its outage fallback were rehearsed.
 - Capacity and failover certification on staging-sized infrastructure.
 - Alert delivery to a real on-call receiver (Slack, PagerDuty, email, or similar) with credentials

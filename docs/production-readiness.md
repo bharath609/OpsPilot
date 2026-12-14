@@ -28,8 +28,8 @@ satisfied from this workstation.
 | --- | --- | --- | --- |
 | WS1 | Identity federation | OIDC/SSO login, account linking, tenant mapping, admin controls | **In progress** — flow implemented and tested; live Keycloak walkthrough recorded; provider guidance documented; production IdP outstanding |
 | WS2 | Edge protection | WAF, bot mitigation, TLS termination, request quotas | **In progress** — nginx TLS proxy with per-IP quotas and size limits implemented and drilled; WAF, bot controls, and ZAP outstanding |
-| WS3 | Data durability | PostgreSQL PITR, Redis HA, tested restore | Planned |
-| WS4 | Secrets management | External secret store, rotation, no secrets in Git | Planned |
+| WS3 | Data durability | PostgreSQL PITR, Redis HA, tested restore | **In progress** — local WAL/base-backup PITR drill recorded; provider PITR, app-schema restore, and Redis HA outstanding |
+| WS4 | Secrets management | External secret store, rotation, no secrets in Git | **In progress** — environment-variable sourcing with gitignored `.env`; SOPS/age documented |
 | WS5 | Alerting and on-call | Real receiver, routing, escalation, runbooks | Planned |
 | WS6 | Staging validation | Load, failover, rollback, backup drills with evidence | Planned |
 | WS7 | Security assurance | CodeQL, dependency review, ZAP baseline, external pen test | **In progress** — CodeQL and Dependabot added |
@@ -95,7 +95,10 @@ external prerequisites. Nothing above claims those are done.
 
 Exit criteria:
 
-- [ ] PostgreSQL continuous archiving with a tested point-in-time restore.
+- [x] PostgreSQL continuous archiving with a tested point-in-time restore: local WAL-archive and
+      `pg_basebackup` drill with a timestamp target
+      ([`evidence/ws3-pitr.md`](evidence/ws3-pitr.md)). Provider PITR and an off-host archive remain
+      open.
 - [ ] Redis master/replica with sentinels or managed HA; API survives failover.
 - [ ] Secrets loaded from a secret manager; rotation rehearsed.
 - [ ] Alertmanager routes to a real receiver; a synthetic alert reaches it.
@@ -203,22 +206,35 @@ Remaining:
 
 ## WS3 — Data durability
 
-Plan:
+PostgreSQL PITR, recorded locally:
 
-- PostgreSQL: WAL archiving plus base backups (pgBackRest or `pg_basebackup` + archive_command) in
-  the local cluster; restore to a timestamp and verify row counts.
-- Redis: master/replica with three sentinels; kill the master and confirm the API degrades and
-  recovers without losing rate-limit correctness.
-- Document provider equivalents: managed PostgreSQL PITR, managed Redis HA, cross-zone replicas.
+- [x] `platform/durability` runs PostgreSQL 16 with `archive_mode=on` and an `archive_command`;
+  `scripts/pitr-drill.py` takes a base backup, records a target, deletes a row, restores to the
+  target, and verifies that the deleted row is back while a later write is absent. Evidence:
+  [`evidence/ws3-pitr.md`](evidence/ws3-pitr.md).
+- [ ] Off-host or object-storage WAL archive with retention, encryption, and a backup catalog.
+- [ ] Provider PITR (managed PostgreSQL) and a restore of a seeded OpsPilot schema in staging.
+- [ ] Measured RPO/RTO, scheduled restore rehearsals, and alerts on archive failures.
 
-Acceptance test: restore to a point before a deliberate delete; the deleted row is absent and all
-earlier rows are present. Redis failover completes with no API restart.
+Redis HA is not started. Plan: master/replica plus three sentinels, wire Spring Boot's
+`spring.data.redis.sentinel.*` properties, kill the master, and confirm authentication rate limiting
+continues without an API restart. Document managed Redis HA and cross-zone replicas as the provider
+equivalent.
+
+Acceptance test: restore to a point before a deliberate delete; the deleted row is present again and
+writes after that point are absent. Redis failover completes with no API restart. The PostgreSQL half
+is met at the database level by the drill above; provider PITR, an app-schema restore, and the Redis
+half remain.
 
 ## WS4 — Secrets management
 
 Plan:
 
-- Local: SOPS + age or Sealed Secrets; no plaintext secrets in Git.
+- Local: Secrets are sourced from environment variables only; no plaintext secrets are committed to Git.
+  The `prod` profile refuses to start with the development default or a secret under 32 bytes. A
+  `data/.env.example` template lists the required variables; the actual `.env` is gitignored.
+  Teams that wish to encrypt secrets in Git can use SOPS + age; the local compose stack reads them
+  at runtime from `.env` (which is gitignored).
 - Production: External Secrets Operator against a real secret manager.
 - Rotate the JWT key with a dual-key overlap window; document forced logout behaviour.
 - Remove the demo password from any non-demo environment.

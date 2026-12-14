@@ -1,0 +1,66 @@
+# PostgreSQL WAL archiving and point-in-time recovery drill.
+#
+# This stack is disposable and local. It is not a backup product and does not
+# replace provider PITR. The drill archives WAL to a Docker volume, takes a
+# base backup with pg_basebackup, writes and deletes rows, then restores a
+# second container to a timestamp.
+
+name: opspilot-pitr
+
+services:
+  archive-init:
+    image: postgres:16-alpine
+    entrypoint: ["sh", "-c", "chown -R 70:70 /archive && chmod 750 /archive"]
+    volumes:
+      - archive:/archive
+
+  source:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: opspilot
+      POSTGRES_USER: opspilot
+      POSTGRES_PASSWORD: ${PITR_PASSWORD:-pitr-drill-password}
+    command:
+      - postgres
+      - -c
+      - wal_level=replica
+      - -c
+      - archive_mode=on
+      - -c
+      - archive_command=test ! -f /archive/%f && cp %p /archive/%f
+      - -c
+      - archive_timeout=30
+      - -c
+      - max_wal_senders=4
+    volumes:
+      - data:/var/lib/postgresql/data
+      - archive:/archive
+    ports:
+      - "127.0.0.1:55432:5432"
+    depends_on:
+      archive-init:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U opspilot -d opspilot"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  restore:
+    image: postgres:16-alpine
+    profiles: ["restore"]
+    entrypoint: ["/bin/sh", "/restore.sh"]
+    environment:
+      PGDATA: /var/lib/postgresql/restore
+      TARGET_TIME: ${PITR_TARGET_TIME:-}
+    volumes:
+      - restore:/var/lib/postgresql/restore
+      - archive:/archive:ro
+      - ./restore.sh:/restore.sh:ro
+    ports:
+      - "127.0.0.1:55434:5432"
+
+volumes:
+  data:
+  archive:
+  restore:
