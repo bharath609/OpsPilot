@@ -164,7 +164,9 @@ stops the SLA clock.
   by Spring Boot; unknown non-API routes fall forward to `index.html`.
 - **Dev:** Vite serves the SPA on `:5173` and proxies `/api` to `:8080`.
 - **Containers:** `platform/docker/compose.yaml` runs PostgreSQL 16 plus the API; Flyway
-  migrates on startup and the seeder runs once.
+  migrates on startup and the seeder runs once. The optional `edge` profile adds nginx 1.30 on
+  `https://localhost:8443` with TLS, per-IP request/connection quotas, a 2 MB body limit, and
+  problem+json rejections (`platform/edge`).
 
 ## Scaling notes
 

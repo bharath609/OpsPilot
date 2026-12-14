@@ -478,7 +478,7 @@ docs/
   adr/                         Architecture decision records
   security/threat-model.md
   runbook.md
-platform/docker/               Dockerfile + compose (API + PostgreSQL 16)
+platform/docker/               Dockerfile + compose (API + PostgreSQL 16, optional TLS edge)
 platform/keycloak/             Local OIDC provider for SSO development
 platform/observability/        Prometheus, Alertmanager, alert + SLO rules, Grafana dashboard
 platform/k8s/                  Deployment, Redis, ingress, autoscaling, network policy
@@ -560,6 +560,19 @@ This starts PostgreSQL 16 and the API on <http://localhost:8080> with the `postg
 profiles, Flyway migrations, ECS JSON logs, and the demo seed. CI also builds the image, scans it
 with Trivy, then verifies login and a dashboard report against the compose stack. Override
 `OPSPILOT_JWT_SECRET` and `OPSPILOT_COOKIE_SECURE` before using it anywhere real.
+
+The optional `edge` profile adds an nginx TLS proxy with per-IP quotas, body/header limits, and HSTS
+on <https://localhost:8443> (plain HTTP on :8088 redirects). It needs a local certificate first:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\edge-cert.ps1
+docker compose -f platform/docker/compose.yaml --profile edge up -d --build
+python scripts\edge-drill.py
+```
+
+The certificate is self-signed. The API container's port is bound to `127.0.0.1:8080`; the proxy is
+the intended entry point. `OPSPILOT_TRUST_FORWARDED_HEADERS=true` is set only in this compose
+deployment so audit and rate limiting see the real client address.
 
 For a Kubernetes rollout, see [platform/k8s/README.md](platform/k8s/README.md). For metrics and
 alerts, see [platform/observability/README.md](platform/observability/README.md); for load

@@ -1,0 +1,116 @@
+# Edge proxy for the local staging stack.
+#
+# The official nginx image renders this template on start and substitutes
+# ${EDGE_UPSTREAM}: compose sets it to api:8080, a manual container run can set
+# it to host.docker.internal:8080.
+#
+# Scope: TLS termination, request body/header limits, per-IP request and
+# connection limits, and problem+json errors. It is not a WAF: no OWASP
+# ModSecurity CRS, bot detection, or reputation feed is included.
+
+limit_req_zone $binary_remote_addr zone=auth:10m rate=5r/s;
+limit_req_zone $binary_remote_addr zone=api:10m rate=50r/s;
+limit_conn_zone $binary_remote_addr zone=perip:10m;
+
+server {
+    listen 8080;
+    server_name _;
+    server_tokens off;
+
+    # Plain HTTP only redirects onto the TLS listener.
+    location / {
+        return 308 https://$host:8443$request_uri;
+    }
+}
+
+server {
+    listen 8443 ssl;
+    http2 on;
+    server_name _;
+    server_tokens off;
+
+    ssl_certificate /etc/nginx/certs/edge.crt;
+    ssl_certificate_key /etc/nginx/certs/edge.key;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_timeout 10m;
+    ssl_prefer_server_ciphers off;
+
+    add_header Strict-Transport-Security "max-age=31536000; includeSubDomains" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy no-referrer always;
+    add_header X-Frame-Options DENY always;
+
+    client_max_body_size 2m;
+    client_body_buffer_size 128k;
+    client_header_buffer_size 8k;
+    large_client_header_buffers 4 8k;
+    client_body_timeout 10s;
+    client_header_timeout 10s;
+    keepalive_timeout 30s;
+    keepalive_requests 100;
+
+    # Rejected requests carry a stable code so callers and tests can tell an
+    # edge rejection from an application rejection.
+    limit_req_status 429;
+    limit_conn_status 503;
+
+    error_page 400 = @bad_request;
+    # nginx uses internal code 494 for an oversized header line and maps it to 400.
+    error_page 494 = @bad_request;
+    error_page 413 = @payload_too_large;
+    error_page 429 = @rate_limited;
+    error_page 503 = @connection_limited;
+
+    location @bad_request {
+        internal;
+        default_type application/problem+json;
+        return 400 '{"type":"about:blank","title":"Bad request","status":400,"code":"edge_bad_request","detail":"The edge proxy rejected a malformed request or an oversized header."}';
+    }
+
+    location @payload_too_large {
+        internal;
+        default_type application/problem+json;
+        return 413 '{"type":"about:blank","title":"Payload too large","status":413,"code":"payload_too_large","detail":"The request body exceeds the 2 MB edge limit."}';
+    }
+
+    location @rate_limited {
+        internal;
+        default_type application/problem+json;
+        add_header Retry-After 1 always;
+        return 429 '{"type":"about:blank","title":"Too many requests","status":429,"code":"rate_limited","detail":"The edge rate limit was exceeded; retry shortly."}';
+    }
+
+    location @connection_limited {
+        internal;
+        default_type application/problem+json;
+        add_header Retry-After 1 always;
+        return 503 '{"type":"about:blank","title":"Too many connections","status":503,"code":"connection_limited","detail":"The edge concurrent-connection limit for this address was exceeded."}';
+    }
+
+    location /api/v1/auth/ {
+        limit_req zone=auth burst=10 nodelay;
+        limit_conn perip 20;
+        proxy_pass http://${EDGE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+
+    location / {
+        limit_req zone=api burst=100 nodelay;
+        limit_conn perip 50;
+        proxy_pass http://${EDGE_UPSTREAM};
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 30s;
+        proxy_send_timeout 30s;
+    }
+}

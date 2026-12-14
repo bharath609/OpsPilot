@@ -47,7 +47,10 @@ Exit criteria:
 - [x] CodeQL analysis on every push and pull request.
 - [x] Dependabot for Maven, npm, Docker, and GitHub Actions.
 - [ ] Branch protection on `main` (requires repository settings access).
-- [ ] General API quotas and request-size limits.
+- [x] General API quotas and request-size limits: the nginx edge proxy enforces per-IP request and
+      connection quotas, a 2 MB body limit, and an 8 KB per-header limit; the application adds its
+      own login/refresh/MFA limits. Evidence in
+      [`evidence/ws2-edge.md`](evidence/ws2-edge.md).
 - [ ] Secret scanning and push protection confirmed enabled.
 
 ### M2 — Identity and edge
@@ -78,7 +81,10 @@ Exit criteria:
 - [x] Step-up authentication for sensitive admin actions: tenant MFA/SSO policy changes and
       administrative MFA resets require a short-lived confirmation token from
       `POST /api/v1/auth/step-up`.
-- [ ] WAF/edge proxy in front of the app with rate limits, body limits, and TLS.
+- [x] Edge proxy in front of the app with rate limits, body/header limits, and TLS: nginx in
+      `platform/edge`, wired into `platform/docker/compose.yaml`, with a recorded drill in
+      [`evidence/ws2-edge.md`](evidence/ws2-edge.md). It is a reverse proxy with quotas, not a WAF;
+      no ModSecurity CRS or bot detection is deployed.
 - [ ] ZAP baseline scan with no high findings.
 
 Production identity provider onboarding (a customer-owned Entra ID, Okta, or Google Workspace
@@ -166,16 +172,34 @@ tenant with the configured role, receives an OpsPilot access token, and appears 
 
 ## WS2 — Edge protection
 
-Plan:
+Implemented in `platform/edge` and wired into `platform/docker/compose.yaml`:
 
-- Deploy a reverse proxy/WAF (Caddy or nginx + OWASP ModSecurity CRS) in the local staging stack.
-- Enable request-body limits, header limits, connection limits, and per-IP quotas.
-- Terminate TLS with locally trusted certificates; verify HSTS and redirect behaviour.
-- Add bot/abuse controls only after measuring false positives.
-- Run ZAP baseline and a small fuzz pass against the proxied endpoint.
+- nginx 1.30 terminates TLS 1.2/1.3 on `https://localhost:8443`; `http://localhost:8088`
+  permanently redirects to it. The certificate is generated locally by `scripts/edge-cert.ps1` and
+  is not committed.
+- Per-IP request quotas (5 r/s for `/api/v1/auth/`, 50 r/s elsewhere), concurrent-connection quotas
+  (20 for auth, 50 elsewhere), a 2 MB body limit, 8 KB per-header lines, and 10 s body/header
+  timeouts.
+- Rejections return `application/problem+json` with stable codes: `payload_too_large` (413),
+  `rate_limited` (429), `connection_limited` (503), and `edge_bad_request` (400). HSTS,
+  `X-Content-Type-Options`, `X-Frame-Options`, and `Referrer-Policy` are set at the edge and the
+  nginx version is hidden.
+- The API trusts `X-Forwarded-For` only in this compose deployment
+  (`OPSPILOT_TRUST_FORWARDED_HEADERS=true`) so rate limiting and audit see the caller rather than
+  the proxy. The direct API port is bound to `127.0.0.1` for local debugging.
+- `scripts/edge-drill.py` exercises the normal browser flow and each rejection path. Recorded run:
+  [`evidence/ws2-edge.md`](evidence/ws2-edge.md).
 
 Acceptance test: oversized bodies, malformed headers, and burst traffic are rejected at the edge
-with useful problem details, while normal browser flows still pass.
+with useful problem details, while normal browser flows still pass. Met by the drill above.
+
+Remaining:
+
+- OWASP ModSecurity CRS or a managed WAF, if a deployment needs signature-based filtering. The
+  current proxy has no request-inspection rules.
+- Bot/abuse controls, only after measuring false positives.
+- OWASP ZAP baseline and a fuzz pass against the proxied endpoint (tracked in WS7).
+- Real TLS certificates and a public DNS name; the local listener is self-signed.
 
 ## WS3 — Data durability
 

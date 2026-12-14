@@ -51,6 +51,44 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 `opspilot_auth_rate_limited_total`, `opspilot_auth_login_failures_total`, and
 `opspilot_auth_rate_limit_redis_failures_total`.
 
+## Edge proxy (local staging)
+
+`platform/edge/default.conf.template` puts nginx in front of the API. Compose runs it as the
+`edge` service; the API port is published on `127.0.0.1:8080` for debugging only.
+
+| Item | Value |
+| --- | --- |
+| HTTPS | `https://localhost:8443` (self-signed) |
+| HTTP redirect | `http://localhost:8088` → HTTPS |
+| Limits | auth 5 r/s burst 10, API 50 r/s burst 100, 20/50 concurrent connections per IP |
+| Size limits | 2 MB body, 8 KB header line, 10 s body/header timeout |
+| Rejection codes | `payload_too_large` 413, `rate_limited` 429, `connection_limited` 503, `edge_bad_request` 400 |
+
+```powershell
+# One-time certificate (never committed)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\edge-cert.ps1
+
+# Start / stop the whole stack (the edge profile needs the certificate above)
+docker compose -f platform/docker/compose.yaml --profile edge up -d --build
+docker compose -f platform/docker/compose.yaml --profile edge ps
+docker compose -f platform/docker/compose.yaml --profile edge down
+
+# Recorded drill: TLS, redirect, headers, limits, and the normal login flow
+python scripts\edge-drill.py
+```
+
+The certificate is self-signed. Trust `platform/edge/certs/edge.crt` locally if a browser should
+open the edge without a warning; otherwise accept the warning for local testing.
+
+`OPSPILOT_TRUST_FORWARDED_HEADERS=true` is set only in this compose deployment. It makes the
+application use `X-Forwarded-For` for rate limiting and audit. Do not enable it when clients can
+reach the API directly and spoof that header.
+
+If the edge returns `502`, the API container is not up yet; check
+`docker compose -f platform/docker/compose.yaml logs api`. If `https://localhost:8443` refuses the
+connection, confirm `platform/edge/certs/edge.crt` and `edge.key` exist and that the `edge` service
+is running.
+
 ## Common failures
 
 ### Application fails to start with a Flyway error
@@ -72,6 +110,8 @@ Useful metric names: `opspilot_outbox_pending`, `opspilot_outbox_oldest_pending_
 - An unexpected `Origin` header also returns `403`.
 
 ### `429 Too Many Requests`
+- At the edge (detail mentions "The edge rate limit was exceeded"), the per-IP proxy quota was
+  exceeded. Honor `Retry-After`; see [Edge proxy (local staging)](#edge-proxy-local-staging).
 - Login/refresh/MFA exceeded the per-source limit (`OPSPILOT_LOGIN_RATE_LIMIT`,
   `OPSPILOT_REFRESH_RATE_LIMIT`, `OPSPILOT_MFA_RATE_LIMIT`). Honor `Retry-After` or move the limit
   to a gateway.
