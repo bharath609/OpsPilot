@@ -2,7 +2,7 @@
 
 **A tenant-aware enterprise IT service management platform built as a modular monolith**
 
-Status as of **11 December 2026** · commit `5935bb8` · local Kubernetes deployment, public demo, and OIDC federation validated against a local Keycloak realm
+Status as of **12 December 2026** · commit `0f7234f` · local Kubernetes deployment, public demo, and OIDC federation validated against a local Keycloak realm, including email-domain tenant mapping, self-service unlink, break-glass recovery, and step-up confirmation for sensitive actions
 
 ---
 
@@ -21,7 +21,8 @@ of the engineering discipline around those features:
   verified JWT, never from request JSON; cross-tenant identifiers return `404`.
 - **Security is implemented in depth**: Argon2id passwords, short-lived JWTs, rotating refresh
   tokens with reuse detection, CSRF protection, persistent lockout, Redis-shared rate limits,
-  optional TOTP MFA, tenant-wide MFA enforcement, and an audited administrator reset.
+  optional TOTP MFA, tenant-wide MFA enforcement, an audited administrator reset, optional OIDC SSO
+  with explicit account linking, and step-up confirmation for sensitive changes.
 - **Correctness under concurrency and failure is designed in**: optimistic locking, idempotency
   keys, a transactional outbox, and a database lease that prevents duplicate schedulers.
 - **The audit trail is tamper-evident**: append-only events linked by SHA-256 hashes.
@@ -52,15 +53,15 @@ feature-for-feature replacement for ServiceNow or Jira Service Management at ent
 | Backend | Java 21, Spring Boot 4.2.0, Spring Framework 7, Spring Security 7, Spring Data JPA |
 | Frontend | React 19.3, TypeScript 7, React Router 7, Vite 8, hand-written CSS |
 | Database | PostgreSQL 16 in production profile; H2 in PostgreSQL mode locally |
-| Migrations | Flyway, schema at V6 |
+| Migrations | Flyway, schema at V7 |
 | Cache / rate limits | Optional Redis 7 (Lettuce); in-memory fallback |
 | Messaging | Transactional outbox; optional Kafka publishing, no bundled consumer |
-| Auth | Local credentials, Argon2id, JJWT 0.13, optional TOTP MFA |
+| Auth | Local credentials, Argon2id, JJWT 0.13, optional TOTP MFA, optional OIDC SSO |
 | Observability | Micrometer, Prometheus, Actuator probes, optional OpenTelemetry (OTLP) |
 | Packaging | Multi-stage Docker image; single jar; Kubernetes manifests |
-| Tests | 55 backend tests (H2, PostgreSQL, Redis, scheduler, TOTP, config guard) + Playwright smoke |
-| Code size (current tree) | 151 Java files (~9,535 lines), 22 TypeScript/TSX files (~4,038 lines), 5 migrations (~367 lines) |
-| API surface | 66 route mappings across 11 controllers |
+| Tests | 75 backend tests (H2, PostgreSQL, OIDC, Redis, scheduler, TOTP, config guard) + Playwright smoke |
+| Code size (current tree) | 154 Java main-source files (~10,495 lines), 22 TypeScript/TSX files (~4,416 lines), 7 migrations (~427 lines) |
+| API surface | 75 route mappings across 12 controllers |
 | Data model | 30 tables, all tenant-owned tables carry `tenant_id` |
 | Current runtime | Docker Desktop Kubernetes v1.36.1, 2 API replicas + 1 Redis pod, host PostgreSQL 16 |
 | Public demo | Stable HTTPS URL via Tailscale Funnel; shared demo credentials |
@@ -304,7 +305,7 @@ tenant ─┬─< app_user ──< user_role >── role
 
 Additional tables cover refresh tokens, idempotency records, ticket/change sequences, MFA
 recovery codes and challenges, and the non-tenant `scheduler_lease` coordination table. Migrations
-are forward-only Flyway files V1–V6.
+are forward-only Flyway files V1–V7.
 
 ### 4.5 Consistency and events
 
@@ -449,7 +450,24 @@ Principal threats and mitigations:
 The access token lives in `sessionStorage`, not `localStorage`, which limits persistence. The
 refresh token is never readable by JavaScript. CSRF is required for refresh and logout.
 
-### 6.3 MFA design
+### 6.3 Federated identity and step-up
+
+OIDC authorization-code sign-in with PKCE is optional per tenant, and OpsPilot remains its own token
+issuer. Identity is `(issuer, subject)`; a verified email is an attribute, never a linking key.
+Tenant routing uses an explicit `tenant` claim when present, otherwise one verified email domain per
+tenant with optional hosted-domain (`hd`) corroboration. Per-tenant modes are `DISABLED`,
+`LINK_ONLY`, and `AUTO_PROVISION`; auto-provisioning never claims an existing local account by email.
+Users can link and unlink while signed in, and unlinking is refused when it would leave a
+password-less tenant without a federated administrator. Callbacks return a single-use exchange code,
+so tokens never appear in a URL. State, nonce, PKCE, issuer, and signature are validated; failures
+are audited. See [ADR 0008](adr/0008-oidc-identity-federation.md).
+
+Changing a tenant MFA or SSO policy, or resetting another user's second factor, requires a recent
+confirmation. `POST /api/v1/auth/step-up` accepts the password, or a TOTP/recovery code when MFA is
+enabled, and returns a five-minute token bound to the user and tenant. The token carries no roles and
+is rejected by the bearer filter, so it cannot authenticate an API request.
+
+### 6.4 MFA design
 
 - TOTP: RFC 6238, SHA-1, six digits, 30-second step, ±1 step skew.
 - Enrollment: pending secret becomes active only after a valid code.
@@ -460,7 +478,7 @@ refresh token is never readable by JavaScript. CSRF is required for refresh and 
 - Recovery path: an admin can reset a user's MFA; the reset is audited.
 - Guard rail: disabling MFA is blocked while the tenant requires it.
 
-### 6.4 Tenant isolation
+### 6.5 Tenant isolation
 
 Tenant isolation is enforced at multiple layers:
 
@@ -475,14 +493,14 @@ Tenant isolation is enforced at multiple layers:
 administrator can still see all tenants. For higher assurance, add PostgreSQL row-level security or
 per-tenant schemas/databases.
 
-### 6.5 Audit integrity
+### 6.6 Audit integrity
 
 Each audit event includes the previous event hash for the tenant, and its own hash is computed over
 the event content and previous hash. Modifying or deleting a row breaks continuity. This makes
 tampering detectable, but not impossible for someone with full database control; production should
 anchor hashes to external immutable storage.
 
-### 6.6 Production guard
+### 6.7 Production guard
 
 The `prod` profile refuses to start when:
 
@@ -501,13 +519,14 @@ service. OpenAPI and Swagger UI are disabled by default in production.
 
 ### 7.1 Test strategy
 
-The documented suite contains **55 backend tests**:
+The documented suite contains **75 backend tests**:
 
 | Suite | Count | What it proves |
 | --- | --- | --- |
-| H2 API integration | 16 | Full HTTP flows, auth, MFA, tenancy, SLA, ETag, headers, metrics |
-| PostgreSQL API integration | 17 | Same flows plus Flyway and seed against real PostgreSQL 16 |
-| Auth rate limit | 2 | Fixed windows, RFC 9457 `429`, passthrough |
+| H2 API integration | 17 | Full HTTP flows, auth, MFA, step-up, tenancy, SLA, ETag, headers, metrics |
+| PostgreSQL API integration | 18 | Same flows plus Flyway and seed against real PostgreSQL 16 |
+| OIDC federation | 16 | PKCE flow, state/nonce/replay, tenant mapping and domain fallback, linking, unlinking, lockout guards, policy confirmation |
+| Auth rate limit | 4 | Fixed windows, RFC 9457 `429`, passthrough, OIDC and step-up limits |
 | Redis limiter | 1 | Two instances share one counter and TTL |
 | Scheduler lease | 2 | One owner, second blocked, expired lease takeover |
 | Business calendar | 9 | Working hours, weekends, time-zone edges |
@@ -596,7 +615,7 @@ managed Redis, DNS/TLS, secret manager, alert receiver, and staging validation.
 | Orchestrator | Docker Desktop Kubernetes v1.36.1 |
 | API | 2 replicas, ready, behind a LoadBalancer |
 | Cache | 1 in-cluster Redis pod |
-| Database | Disposable PostgreSQL 16 container on host port `55433`, Flyway V6 |
+| Database | Disposable PostgreSQL 16 container on host port `55433`, Flyway V7 |
 | Local URL | `http://localhost` |
 | Public URL | Stable `https://<machine>.<tailnet>.ts.net` via Tailscale Funnel |
 | Image | Locally built `localhost:5001/opspilot-api:dev` from the packaged jar |
@@ -794,7 +813,7 @@ staffing, and the process being replaced.
 
 - Docker Desktop Kubernetes v1.36.1 on the workstation.
 - Two OpsPilot API replicas and one Redis pod, all ready.
-- PostgreSQL 16 in a disposable host container, schema at Flyway V6.
+- PostgreSQL 16 in a disposable host container, schema at Flyway V7.
 - LoadBalancer service exposed on `http://localhost`.
 - Stable public HTTPS URL via Tailscale Funnel.
 - Demo data for two tenants: `acme` and `globex`.
@@ -834,13 +853,15 @@ addresses, or real credentials.
 | --- | --- |
 | Kubernetes deployment | Real, on Docker Desktop Kubernetes |
 | Public HTTPS access | Real, through Tailscale Funnel; demo-only |
-| PostgreSQL migration | Real, Flyway V6 |
+| PostgreSQL migration | Real, Flyway V7 |
 | MFA and tenant policy | Implemented and exercised end to end |
 | Playwright browser flow | Passed against the public URL |
 | Production cloud deployment | **Not done** |
 | Managed PostgreSQL PITR | **Not done**; logical dump/restore rehearsed |
 | Managed Redis HA | **Not done**; single in-cluster Redis |
-| OIDC/SSO | Implemented and locally validated; production provider onboarding **not done** |
+| OIDC/SSO | Implemented and locally validated, including email-domain mapping, unlink, break-glass, and step-up; production provider onboarding **not done** |
+| Break-glass recovery | Drill recorded against PostgreSQL and the local Keycloak fixture; not a customer environment |
+| Step-up confirmation | Implemented; API tests and a browser check recorded |
 | WAF/bot protection | **Not implemented** |
 | Real alert routing | **Not done**; local webhook rehearsal only |
 | Capacity/failover certification | **Not done**; local load rehearsal only |
@@ -854,9 +875,10 @@ These are deliberate scope boundaries, documented so they are not mistaken for c
 ### 11.1 Product gaps
 
 - **OIDC/SSO is implemented but not production-onboarded.** Authorization-code + PKCE, explicit
-  `(issuer, subject)` account linking, per-tenant policy, and audit are in place and tested against
-  a local Keycloak realm. A customer identity provider, domain-based tenant mapping, break-glass
-  drills, and step-up authentication remain.
+  `(issuer, subject)` account linking, per-tenant policy, audit, verified email-domain tenant
+  mapping, self-service unlink, break-glass recovery, and step-up confirmation are in place and
+  tested against a local Keycloak realm. A customer identity provider, external authentication
+  review, and a provider-outage drill in a real environment remain.
 - **No attachments or email ingestion.** Comments are text only; there is no malware scanning
   because there are no attachments.
 - **No full-text search engine.** Ticket search is a bounded database query.
@@ -900,7 +922,7 @@ These are deliberate scope boundaries, documented so they are not mistaken for c
 
 Before handling real users or data, the following are required:
 
-1. OIDC/SSO with a real identity provider.
+1. Production OIDC/SSO onboarding with a customer identity provider.
 2. Managed PostgreSQL with PITR and tested restore.
 3. Managed Redis with HA and authentication.
 4. Secrets from a secret manager.
@@ -917,8 +939,8 @@ Before handling real users or data, the following are required:
 
 ### P0 — Production readiness
 
-- Production OIDC/SSO onboarding, domain-based tenant mapping, break-glass drills, and step-up
-  authentication.
+- Production OIDC/SSO onboarding with a customer identity provider, plus an external authentication
+  review.
 - Managed PostgreSQL with PITR and a tested restore.
 - Managed Redis HA with authentication and TLS.
 - Secret manager integration and rotation.
@@ -1081,17 +1103,21 @@ modules/
   sla/ ticketing/ knowledge/ assets/
 docs/
   architecture.md  api.md  runbook.md  rehearsals.md  public-demo.md
+  production-readiness.md  oidc-provider-checklist.md  download.md
   adr/                           Architecture decision records
+  evidence/                      Recorded walkthroughs, drills, and test runs
   security/threat-model.md
 platform/
   docker/                        Dockerfile + compose
+  keycloak/                      Local OIDC realm fixture (test only)
   k8s/                           Deployment, Redis, ingress, HPA, PDB, network policy
   observability/                 Prometheus, Alertmanager, Grafana, SLO rules
   loadtest/                      k6 authenticated read-path test
 scripts/
   bootstrap-toolchain.ps1  env.ps1  build-all.ps1
   production-preflight.ps1  pin-image.ps1  rollback.ps1
-  public-demo.ps1  stable-demo.ps1
+  public-demo.ps1  stable-demo.ps1  package-release.ps1
+  break-glass-drill.py  oidc-walkthrough.py  build-report.py
 .github/workflows/ci.yml        Build, test, browser smoke, scan, compose verification
 ```
 
