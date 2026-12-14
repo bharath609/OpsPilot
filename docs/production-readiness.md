@@ -27,7 +27,7 @@ satisfied from this workstation.
 | # | Workstream | Outcome | Status |
 | --- | --- | --- | --- |
 | WS1 | Identity federation | OIDC/SSO login, account linking, tenant mapping, admin controls | **In progress** — flow implemented and tested; live Keycloak walkthrough recorded; provider guidance documented; production IdP outstanding |
-| WS2 | Edge protection | WAF, bot mitigation, TLS termination, request quotas | Planned |
+| WS2 | Edge protection | WAF, bot mitigation, TLS termination, request quotas | **In progress** — nginx TLS proxy with per-IP quotas and size limits implemented and drilled; WAF, bot controls, and ZAP outstanding |
 | WS3 | Data durability | PostgreSQL PITR, Redis HA, tested restore | Planned |
 | WS4 | Secrets management | External secret store, rotation, no secrets in Git | Planned |
 | WS5 | Alerting and on-call | Real receiver, routing, escalation, runbooks | Planned |

@@ -42,8 +42,10 @@ run and relies on explicit exit-code checks instead.
 
 These items remain open and must not be described as completed:
 
-- OIDC/SSO with a real IdP, including account linking and tenant mapping.
-- WAF/bot protection in front of the ingress.
+- Production OIDC/SSO onboarding with a customer IdP. The flow, account linking, tenant mapping,
+  unlink, break-glass drill, and step-up confirmation are implemented and locally rehearsed.
+- Signature-based WAF/bot protection in front of the ingress. The compose stack now has a TLS reverse
+  proxy with quotas; the demo ingress does not.
 - Secrets from a managed vault rather than a Kubernetes secret or the External Secrets template.
 - PostgreSQL point-in-time recovery and provider-side backup certification. Only logical
   dump/restore was rehearsed.

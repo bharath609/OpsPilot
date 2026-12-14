@@ -110,8 +110,11 @@ This is a downloadable, self-hostable application, not a managed service:
 
 - The default H2 database is convenient, not a production database. Use PostgreSQL for real data.
 - Demo seeding is enabled by default; disable it before real use.
-- There is no OIDC/SSO, WAF, managed backup, or vendor support attached to the download.
-- Run it on a trusted network or behind your own reverse proxy with TLS.
+- There is no bundled identity provider, WAF, managed backup, or vendor support. OIDC/SSO is
+  configurable in the jar but needs your own provider; see the
+  [provider checklist](oidc-provider-checklist.md).
+- Run it on a trusted network or behind your own reverse proxy with TLS. The compose stack includes
+  an optional nginx TLS proxy (`--profile edge`).
 - Read [Known limitations](https://github.com/bharath609/OpsPilot#known-limitations) before
   handling real data.
 

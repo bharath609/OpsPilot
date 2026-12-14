@@ -545,7 +545,8 @@ These are deliberate scope boundaries, not hidden failures:
 - **No full-text search engine.** Ticket search is a bounded database query.
 - **Browser coverage is a smoke suite.** Playwright covers the primary login/dashboard/ticket/
   audit flow; it is not a cross-browser regression suite.
-- **No WAF or bot protection.** Put a gateway in front for internet-facing deployment.
+- **No signature-based WAF or bot protection.** The optional compose `edge` profile adds a TLS proxy
+  with per-IP quotas and size limits; add a WAF/gateway in front for internet-facing deployment.
 - **Demo data is enabled by default locally.** Set `OPSPILOT_SEED=false` outside demos.
 
 ---
