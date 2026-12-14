@@ -103,7 +103,7 @@ tr { break-inside: avoid; }
 <body>
 <section class="cover"><h1>OpsPilot — Project Report</h1>
 <p><strong>A tenant-aware enterprise IT service management platform built as a modular monolith</strong></p>
-<p>Status as of <strong>12 December 2026</strong> · commit <code>0f7234f</code> · local Kubernetes deployment, public demo, and OIDC federation validated against a local Keycloak realm, including email-domain tenant mapping, self-service unlink, break-glass recovery, and step-up confirmation for sensitive actions</p></section>
+<p>Status as of <strong>14 December 2026</strong> · commit <code>dcb4ddb</code> · local Kubernetes deployment, public demo, OIDC federation validated against a local Keycloak realm with email-domain mapping, self-service unlink, break-glass recovery and step-up confirmation, and a TLS edge proxy with per-IP quotas and size limits</p></section>
 <section class="toc"><h2>Contents</h2><div class="toc">
 <ul>
 <li><a href="#executive-summary">Executive summary</a></li>
@@ -142,7 +142,8 @@ of the engineering discipline around those features:</p>
 <li><strong>Security is implemented in depth</strong>: Argon2id passwords, short-lived JWTs, rotating refresh
   tokens with reuse detection, CSRF protection, persistent lockout, Redis-shared rate limits,
   optional TOTP MFA, tenant-wide MFA enforcement, an audited administrator reset, optional OIDC SSO
-  with explicit account linking, and step-up confirmation for sensitive changes.</li>
+  with explicit account linking, step-up confirmation for sensitive changes, and a TLS edge proxy
+  with per-IP quotas and request-size limits.</li>
 <li><strong>Correctness under concurrency and failure is designed in</strong>: optimistic locking, idempotency
   keys, a transactional outbox, and a database lease that prevents duplicate schedulers.</li>
 <li><strong>The audit trail is tamper-evident</strong>: append-only events linked by SHA-256 hashes.</li>
@@ -800,6 +801,10 @@ there is no separate frontend server or CDN to operate.</p>
 <td>Docker Desktop Kubernetes with LoadBalancer on <code>localhost:80</code></td>
 </tr>
 <tr>
+<td>Local edge proxy</td>
+<td>nginx 1.30 TLS 1.2/1.3 in front of the compose API: per-IP request/connection quotas, 2 MB body and 8 KB header limits, HSTS, problem+json rejections</td>
+</tr>
+<tr>
 <td>Public demo</td>
 <td>Tailscale Funnel (stable HTTPS) or Cloudflare quick tunnel (disposable fallback)</td>
 </tr>
@@ -900,8 +905,8 @@ outbox events. Trust boundaries are the browser (untrusted), the API (trusted), 
 </tr>
 <tr>
 <td>Resource exhaustion</td>
-<td>Bounded pages, validation, auth rate limits</td>
-<td>No general API quotas or WAF</td>
+<td>Bounded pages, validation, auth rate limits, and edge per-IP request/connection quotas with a 2 MB body and 8 KB header limit</td>
+<td>Edge quotas are per address on one proxy; no signature-based WAF; a distributed flood needs upstream DDoS protection</td>
 </tr>
 </tbody>
 </table>
@@ -971,6 +976,52 @@ anchor hashes to external immutable storage.</p>
 </ul>
 <p>This turns a misconfigured deployment into a startup failure instead of a silently insecure
 service. OpenAPI and Swagger UI are disabled by default in production.</p>
+<h3 id="68-edge-protection">6.8 Edge protection</h3>
+<p><code>platform/edge</code> is an nginx 1.30 reverse proxy for the compose stack. It terminates TLS 1.2/1.3 on
+<code>https://localhost:8443</code>, redirects plain HTTP, and applies per-IP quotas before requests reach the
+API:</p>
+<table>
+<thead>
+<tr>
+<th>Control</th>
+<th>Value</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Auth request quota</td>
+<td>5 r/s, burst 10 per IP</td>
+</tr>
+<tr>
+<td>General request quota</td>
+<td>50 r/s, burst 100 per IP</td>
+</tr>
+<tr>
+<td>Concurrent connections</td>
+<td>20 (auth) / 50 (general) per IP</td>
+</tr>
+<tr>
+<td>Body / header limits</td>
+<td>2 MB body, 8 KB header line</td>
+</tr>
+<tr>
+<td>Timeouts</td>
+<td>10 s body/header read, 30 s keep-alive</td>
+</tr>
+<tr>
+<td>Rejections</td>
+<td>problem+json: <code>payload_too_large</code> 413, <code>rate_limited</code> 429, <code>connection_limited</code> 503, <code>edge_bad_request</code> 400</td>
+</tr>
+</tbody>
+</table>
+<p>It also sets HSTS, framing, content-type, and referrer headers and hides the nginx version. The API
+trusts <code>X-Forwarded-For</code> only in this compose deployment and is bound to <code>127.0.0.1:8080</code> locally, so
+audit and the application limiter see the caller. A recorded 19-check drill verified TLS, the
+redirect, the headers, every rejection path, the SPA, login, incident creation, and ticket listing
+(<a href="evidence/ws2-edge.md"><code>evidence/ws2-edge.md</code></a>).</p>
+<p>This is not a WAF. There are no ModSecurity rules, body inspection, or bot signals, and the quotas
+are per proxy instance and per address. A public deployment still needs a signature-based gateway
+and upstream DDoS protection; the local certificate is self-signed.</p>
 <hr />
 <h2 id="7-reliability-operations-and-delivery">7. Reliability, operations, and delivery</h2>
 <h3 id="71-test-strategy">7.1 Test strategy</h3>
@@ -1038,7 +1089,9 @@ service. OpenAPI and Swagger UI are disabled by default in production.</p>
 </table>
 <p>The PostgreSQL and Redis suites use Testcontainers and skip automatically when Docker is
 unavailable. Playwright covers the primary browser flow: login, dashboard, tickets, audit, SLA, and
-knowledge.</p>
+knowledge. The edge proxy has a separate recorded drill, <code>scripts/edge-drill.py</code> (19 checks against
+the compose stack, <a href="evidence/ws2-edge.md"><code>evidence/ws2-edge.md</code></a>); it is not counted in the backend
+total.</p>
 <h3 id="72-ci-pipeline">7.2 CI pipeline</h3>
 <p>GitHub Actions runs two jobs:</p>
 <ol>
@@ -1577,7 +1630,7 @@ addresses, or real credentials.</p>
 </tr>
 <tr>
 <td>WAF/bot protection</td>
-<td><strong>Not implemented</strong></td>
+<td><strong>Not implemented</strong>; the compose edge proxy adds TLS, per-IP quotas, and size limits</td>
 </tr>
 <tr>
 <td>Real alert routing</td>
@@ -1609,8 +1662,12 @@ addresses, or real credentials.</p>
 </ul>
 <h3 id="112-platform-and-operations-gaps">11.2 Platform and operations gaps</h3>
 <ul>
-<li><strong>No WAF or bot protection.</strong> Put a gateway in front for internet-facing use.</li>
-<li><strong>No general API quotas.</strong> Auth endpoints are rate limited; the rest of the API is not.</li>
+<li><strong>No signature-based WAF or bot protection.</strong> The local compose stack has a TLS reverse proxy with
+  quotas (<code>platform/edge</code>), but no request-inspection rules; a public deployment also needs gateway
+  WAF and bot controls.</li>
+<li><strong>General API quotas exist only at the edge.</strong> The compose edge proxy enforces per-IP request and
+  connection quotas plus size limits; the application itself limits only auth endpoints, and a
+  multi-replica deployment needs a shared gateway or store.</li>
 <li><strong>No managed secrets vault in the current deployment.</strong> A Kubernetes secret is used locally; the
   production manifest includes an External Secrets template.</li>
 <li><strong>No PostgreSQL PITR.</strong> A logical backup CronJob and restore procedure exist; provider PITR is a
@@ -1645,7 +1702,8 @@ addresses, or real credentials.</p>
 <li>Managed PostgreSQL with PITR and tested restore.</li>
 <li>Managed Redis with HA and authentication.</li>
 <li>Secrets from a secret manager.</li>
-<li>TLS, DNS, ingress, and WAF/bot protection.</li>
+<li>Public TLS/DNS/ingress and signature-based WAF/bot protection; the local edge uses a self-signed
+   certificate and has no inspection rules.</li>
 <li>Real alert routing and an on-call escalation policy.</li>
 <li>Staging load, failover, and rollback drills.</li>
 <li>External security review/penetration test.</li>
@@ -1661,7 +1719,8 @@ addresses, or real credentials.</p>
 <li>Managed PostgreSQL with PITR and a tested restore.</li>
 <li>Managed Redis HA with authentication and TLS.</li>
 <li>Secret manager integration and rotation.</li>
-<li>WAF/bot protection and edge rate limits.</li>
+<li>Public TLS/DNS/ingress plus signature-based WAF/bot protection; the local edge already enforces
+  per-IP quotas and size limits.</li>
 <li>Real Alertmanager receiver and escalation policy.</li>
 <li>Staging-sized load, failover, and rollback drills.</li>
 <li>External penetration test and remediation.</li>
@@ -1873,6 +1932,11 @@ cd apps\web
 $env:OPSPILOT_BASE_URL='http://localhost'
 npx playwright test
 
+# Edge proxy drill (compose stack; generate the local certificate once)
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\edge-cert.ps1
+docker compose -f platform/docker/compose.yaml --profile edge up -d --build
+python scripts\edge-drill.py
+
 # Start/refresh the stable public demo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stable-demo.ps1
 
@@ -1896,6 +1960,7 @@ docs/
   security/threat-model.md
 platform/
   docker/                        Dockerfile + compose
+  edge/                          nginx TLS proxy template, limits, and drill notes
   keycloak/                      Local OIDC realm fixture (test only)
   k8s/                           Deployment, Redis, ingress, HPA, PDB, network policy
   observability/                 Prometheus, Alertmanager, Grafana, SLO rules
@@ -1904,6 +1969,7 @@ scripts/
   bootstrap-toolchain.ps1  env.ps1  build-all.ps1
   production-preflight.ps1  pin-image.ps1  rollback.ps1
   public-demo.ps1  stable-demo.ps1  package-release.ps1
+  edge-cert.ps1  edge-drill.py
   break-glass-drill.py  oidc-walkthrough.py  build-report.py
 .github/workflows/ci.yml        Build, test, browser smoke, scan, compose verification
 </code></pre>
