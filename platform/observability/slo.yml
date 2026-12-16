@@ -33,6 +33,7 @@ groups:
           severity: critical
           slo: availability
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotavailabilitysloburn
           summary: OpsPilot is burning the availability error budget
           description: >-
             The 5xx ratio has been above 2% for 30 minutes. At this rate the
@@ -45,6 +46,7 @@ groups:
           severity: warning
           slo: latency
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotlatencysloburn
           summary: OpsPilot p95 latency is above the provisional target
           description: >-
             p95 server latency has exceeded 1.5s for 30 minutes. Confirm whether
@@ -57,6 +59,7 @@ groups:
           severity: warning
           slo: event-delivery
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotoutboxslorisk
           summary: Outbox backlog threatens the event-delivery objective
           description: >-
             More than 50 committed events have been pending for 15 minutes.

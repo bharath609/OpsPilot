@@ -156,3 +156,8 @@ jobs:
           OPSPILOT_DB_PASSWORD: ci-postgres-password
           OPSPILOT_JWT_SECRET: ci-only-compose-signing-key-that-is-long-enough
         run: docker compose -f platform/docker/compose.yaml down -v
+
+      - name: Validate alert rules and rehearse delivery
+        run: |
+          python3 -m pip install --quiet pyyaml
+          python3 scripts/alert-drill.py --timeout 45

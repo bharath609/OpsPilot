@@ -260,8 +260,133 @@ dashboard. The default Alertmanager receiver drops notifications until you add a
 the public ingress.
 
 The rule files, the Alertmanager configuration, and the full Prometheus → Alertmanager → webhook
-delivery path were rehearsed locally; see `docs/rehearsals.md`. Production still needs a real
-receiver with credentials and an escalation policy.
+delivery path were rehearsed locally; see
+[`evidence/ws5-alerting.md`](evidence/ws5-alerting.md). Production still needs a real receiver with
+credentials and an escalation policy.
+
+## Alert response
+
+Every alert in `alerts.yml` and `slo.yml` carries a `severity` label and a `runbook_url` annotation
+that points at the matching subsection below. Severity, ownership, and response targets are defined
+in [`alerting.md`](alerting.md).
+
+None of these alerts reach a paging service yet: the bundled Alertmanager uses a drop receiver, so
+alerts are visible in the Alertmanager UI (<http://localhost:9093>) only. Add a real receiver before
+relying on any alert outside a live session.
+
+### OpsPilotDown
+
+**Critical.** Prometheus has not scraped `/actuator/prometheus` for two minutes.
+
+1. `curl -fsS http://localhost:8080/actuator/health` and the readiness probe; check the container or
+   pod status (`docker compose ps`, `kubectl get pods`).
+2. If the process is gone, check the last 200 log lines for a Flyway, port, or OOM failure. Restart
+   only after the cause is identified; a crash loop hides the first error.
+3. If the process is running but unreachable, check the port mapping and the edge proxy upstream.
+4. Escalate if the API is not serving within 15 minutes or the database is unavailable.
+
+### OpsPilotHighErrorRate
+
+**Critical.** More than 5% of requests returned 5xx over five minutes.
+
+1. Open the Grafana **OpsPilot Operations** dashboard and find the endpoint with the errors.
+2. Check `docker compose logs` for stack traces around the first failure; correlate with the last
+   deploy.
+3. If a release caused it, roll back with `scripts/rollback.ps1`; do not debug forward during an
+   active incident.
+4. Capture the failing request IDs and escalate to the service owner.
+
+### OpsPilotLatencyHigh
+
+**Warning.** p95 server latency above two seconds for ten minutes.
+
+1. Compare API latency with database latency and saturation; look for a long ticket search, a
+   missing index, or lock contention.
+2. Check JVM heap and GC pauses (`OpsPilotHeapPressure` often fires alongside).
+3. Confirm the load is expected. If it is not, find the client or query responsible before scaling.
+4. Record the finding even if it self-resolves.
+
+### OpsPilotOutboxBacklog
+
+**Warning.** More than 100 outbox events pending for ten minutes.
+
+1. Confirm the relay lease is being acquired: `opspilot_scheduler_lease_acquired_total{name="outbox-relay"}`.
+2. Check database latency and the relay log lines for retries or a poison event.
+3. If a single event blocks the relay, follow the outbox troubleshooting steps under
+   [Outbox not draining](#outbox-not-draining).
+
+### OpsPilotOutboxStalled
+
+**Critical.** The oldest pending event is more than five minutes old.
+
+1. Treat as an event-delivery outage: confirm no replica holds a fresh `outbox-relay` lease.
+2. Look for a schema mismatch, a stopped database, or repeated relay exceptions.
+3. If the lease is held by a dead replica, wait for expiry; do not delete lease rows by hand while a
+   replica is alive.
+
+### OpsPilotSlaBreaches
+
+**Warning.** At least one SLA clock entered `breached` for five minutes.
+
+1. Open the SLA report and identify the tenant, priority, and ticket.
+2. Confirm the clock is real (not a seeded demo ticket) and whether the breach was already reported.
+3. Notify the tenant owner through the agreed channel; the alert is a signal, not the notification.
+
+### OpsPilotSchedulerInactive
+
+**Critical.** No replica renewed the outbox relay or SLA evaluator lease for 15 minutes.
+
+1. Check that the API is up (`OpsPilotDown` usually fires first).
+2. Inspect `scheduler_lease` rows and the renewal logs; a clock skew can also trip this.
+3. If only one scheduler is affected, restart the replica that last held the lease after confirming
+   no other replica is active.
+
+### OpsPilotAuthRateLimited
+
+**Warning.** Sustained authentication throttling (more than five attempts per second).
+
+1. Check whether a demo visitor, a test loop, or a credential-stuffing attempt is responsible.
+2. Review audit entries for repeated failures from one address; block at the edge if abusive.
+3. Do not raise the login limit during an attack; the limit is the control.
+
+### OpsPilotRedisRateLimiterDegraded
+
+**Warning.** Redis-backed limiting failed over to local counters.
+
+1. Check Redis availability and `OPSPILOT_REDIS_HOST`; the API keeps serving with per-instance
+   counters.
+2. Expect looser limits across replicas until Redis recovers; note this in the incident log.
+3. Restore Redis and confirm the failure counter stops increasing.
+
+### OpsPilotHeapPressure
+
+**Warning.** JVM heap above 90% for ten minutes.
+
+1. Capture a heap histogram or thread dump before restarting.
+2. Correlate with traffic, a large export, or a leak introduced by the last release.
+3. Raise the container limit only after confirming the working set, not to mask a leak.
+
+### OpsPilotAvailabilitySloBurn
+
+**Critical.** The 5xx ratio is above 2%, burning the provisional 99.9% monthly budget.
+
+1. Treat as an availability incident even if `OpsPilotHighErrorRate` has not fired yet.
+2. Follow the `OpsPilotHighErrorRate` steps; the SLO alert is the earlier signal.
+3. Record the affected window for the error-budget review.
+
+### OpsPilotLatencySloBurn
+
+**Warning.** p95 latency is above the provisional 1.5s objective for 30 minutes.
+
+1. Follow the `OpsPilotLatencyHigh` steps.
+2. Decide whether the objective or the capacity is wrong; do not silently raise the threshold.
+
+### OpsPilotOutboxSloRisk
+
+**Warning.** More than 50 events pending for 15 minutes, threatening event delivery.
+
+1. Follow the `OpsPilotOutboxBacklog` steps before the backlog reaches the critical threshold.
+2. Confirm downstream consumers are healthy; a consumer outage can look like a relay problem.
 
 ## Retention
 

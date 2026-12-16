@@ -1,6 +1,5 @@
 .tools/
 data/
-.env
 logs/
 target/
 **/target/

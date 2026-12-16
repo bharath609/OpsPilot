@@ -7,6 +7,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotdown
           summary: OpsPilot API is not scrapeable
           description: Prometheus has failed to scrape the OpsPilot actuator endpoint for 2 minutes.
 
@@ -20,6 +21,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilothigherrorrate
           summary: OpsPilot 5xx rate above 5%
           description: More than 5% of HTTP requests returned 5xx for 5 minutes.
 
@@ -33,6 +35,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotlatencyhigh
           summary: OpsPilot p95 latency above 2s
           description: The 95th percentile server latency has exceeded 2 seconds for 10 minutes.
 
@@ -44,6 +47,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotoutboxbacklog
           summary: Outbox backlog is growing
           description: More than 100 committed events are waiting for the outbox relay.
 
@@ -53,6 +57,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotoutboxstalled
           summary: Outbox relay appears stalled
           description: The oldest pending event is more than 5 minutes old.
 
@@ -62,6 +67,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotslabreaches
           summary: SLA breaches are recorded
           description: At least one SLA clock is in the breached state; inspect the SLA report.
 
@@ -74,6 +80,7 @@ groups:
         labels:
           severity: critical
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotschedulerinactive
           summary: A background scheduler has stopped acquiring its lease
           description: No replica has renewed the outbox relay or SLA evaluator lease for 15 minutes.
 
@@ -85,6 +92,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotauthratelimited
           summary: Authentication rate limiting is active
           description: More than five auth attempts per second are being throttled.
 
@@ -94,6 +102,7 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotredisratelimiterdegraded
           summary: Redis rate limiter is failing over to local counters
           description: Shared rate limiting is degraded; counters are per instance until Redis recovers.
 
@@ -109,5 +118,6 @@ groups:
         labels:
           severity: warning
         annotations:
+          runbook_url: https://github.com/bharath609/OpsPilot/blob/main/docs/runbook.md#opspilotheappressure
           summary: JVM heap usage above 90%
           description: Heap pressure may cause latency or OOM kills.

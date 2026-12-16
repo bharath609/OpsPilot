@@ -44,9 +44,21 @@ receiver in `alertmanager.yml` drops notifications; add a Slack, PagerDuty, webh
 receiver before relying on it. In Kubernetes, point Prometheus at your cluster Alertmanager or
 use the Prometheus Operator's `Alertmanager` resource instead.
 
-The rule files were validated with `promtool`, the configuration with `amtool`, and a firing alert
-was delivered through Prometheus → Alertmanager → a local webhook receiver. That rehearsal proves
-the wiring, not that a production on-call integration exists; see `docs/rehearsals.md`.
+Every alert carries a `severity` label and a `runbook_url` annotation that resolves to a subsection
+of the [runbook](../../docs/runbook.md#alert-response). Severity, ownership, escalation, and response
+targets are defined in [alerting.md](../../docs/alerting.md).
+
+Validate the rules and rehearse delivery locally:
+
+```powershell
+python scripts\alert-drill.py
+```
+
+The drill runs `promtool` and `amtool`, checks every alert's severity and runbook anchor, and posts a
+synthetic alert through the Alertmanager API to a disposable webhook receiver, including the resolved
+notification. The recorded run is in
+[`docs/evidence/ws5-alerting.md`](../../docs/evidence/ws5-alerting.md). It proves the wiring, not that
+a production on-call integration exists.
 
 ## SLO rules
 

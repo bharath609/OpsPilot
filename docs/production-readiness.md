@@ -29,8 +29,8 @@ satisfied from this workstation.
 | WS1 | Identity federation | OIDC/SSO login, account linking, tenant mapping, admin controls | **In progress** — flow implemented and tested; live Keycloak walkthrough recorded; provider guidance documented; production IdP outstanding |
 | WS2 | Edge protection | WAF, bot mitigation, TLS termination, request quotas | **In progress** — nginx TLS proxy with per-IP quotas and size limits implemented and drilled; WAF, bot controls, and ZAP outstanding |
 | WS3 | Data durability | PostgreSQL PITR, Redis HA, tested restore | **In progress** — local WAL/base-backup PITR drill recorded; provider PITR, app-schema restore, and Redis HA outstanding |
-| WS4 | Secrets management | External secret store, rotation, no secrets in Git | **In progress** — environment-variable sourcing with gitignored `.env`; SOPS/age documented |
-| WS5 | Alerting and on-call | Real receiver, routing, escalation, runbooks | Planned |
+| WS4 | Secrets management | External secret store, rotation, no secrets in Git | **In progress** — environment-variable sourcing, gitignored `.env`, and a tracked compose template; SOPS/age path documented, not installed |
+| WS5 | Alerting and on-call | Real receiver, routing, escalation, runbooks | **In progress** — 13 alerts have severity and runbook links; local webhook delivery and resolution rehearsed; real receiver outstanding |
 | WS6 | Staging validation | Load, failover, rollback, backup drills with evidence | Planned |
 | WS7 | Security assurance | CodeQL, dependency review, ZAP baseline, external pen test | **In progress** — CodeQL and Dependabot added |
 | WS8 | Product integration gaps | Attachments, email, Kafka consumer, search | Backlog |
@@ -228,43 +228,75 @@ half remain.
 
 ## WS4 — Secrets management
 
-Plan:
+Exit criteria:
 
-- Local: Secrets are sourced from environment variables only; no plaintext secrets are committed to Git.
-  The `prod` profile refuses to start with the development default or a secret under 32 bytes. A
-  `data/.env.example` template lists the required variables; the actual `.env` is gitignored.
-  Teams that wish to encrypt secrets in Git can use SOPS + age; the local compose stack reads them
-  at runtime from `.env` (which is gitignored).
-- Production: External Secrets Operator against a real secret manager.
-- Rotate the JWT key with a dual-key overlap window; document forced logout behaviour.
-- Remove the demo password from any non-demo environment.
+- [x] No deployment secret is committed. `.gitignore` excludes `.env` at every level and `data/`;
+  `platform/docker/.env.example` is a tracked template with placeholders only. The seeded demo
+  password is a documented public fixture ([`public-demo.md`](public-demo.md)) and cannot be enabled
+  under `prod`. The `prod` profile refuses the development signing key, a key under 32 bytes,
+  insecure cookies, seed data, localhost origins, or H2.
+- [x] Secret handling and rotation are documented in [`secrets.md`](secrets.md).
+- [ ] External Secrets Operator against a real secret manager; no managed store is available here.
+- [ ] Rotate the JWT key with a dual-key overlap window; the current rotation invalidates every
+  access token and is documented as a forced logout.
+- [ ] Remove the demo password from any non-demo environment; not started.
+- [ ] Confirm GitHub secret scanning and push protection are enabled (repository settings access
+  required).
+
+SOPS + age is the chosen path for encrypted secrets in Git, documented in
+[`secrets.md`](secrets.md#sops-and-age-not-installed). It is not installed and no encrypted artifact
+exists.
 
 Acceptance test: a fresh cluster starts with secrets sourced only from the secret store; rotating
-the database password does not require a code change.
+the database password does not require a code change. Not met: the cluster still reads environment
+variables and the secret store is absent.
 
 ## WS5 — Alerting and on-call
 
-Plan:
+Exit criteria:
 
-- Route Alertmanager to a real receiver (email, chat, or paging) in staging.
-- Define severity, ownership, and escalation for every alert.
-- Add runbook links to alert annotations.
-- Fire a synthetic alert and record delivery time and acknowledgement.
+- [x] Severity, ownership, escalation, and response targets are defined for every alert in
+  [`alerting.md`](alerting.md); each of the 13 alerts carries a `severity` label and a `runbook_url`
+  annotation that resolves to a subsection of [`runbook.md`](runbook.md#alert-response).
+- [x] The rule files validate with `promtool` and the Alertmanager configuration with `amtool`; a
+  synthetic critical alert was delivered to a local webhook receiver in 1013 ms and the resolved
+  notification followed. Evidence: [`evidence/ws5-alerting.md`](evidence/ws5-alerting.md).
+- [ ] Route Alertmanager to a real receiver (email, chat, or paging) in staging.
+- [ ] Fire a synthetic alert through that receiver and record delivery, acknowledgement, and
+  escalation against the documented targets.
+- [ ] Rehearse a deliberately stopped API and confirm the runbook resolves it.
+
+The checked-in configuration still uses a drop receiver, so alerts are visible only in the
+Alertmanager UI. Response targets in [`alerting.md`](alerting.md) are expectations, not commitments,
+and there is no rota, paging provider, or acknowledgement tracking.
 
 Acceptance test: a deliberately stopped API produces a page/alert within the documented target and
-the runbook resolves it.
+the runbook resolves it. Not met: the delivery path is proven locally, but no real receiver or
+on-call integration exists.
 
 ## WS6 — Staging validation
 
-Plan:
+Exit criteria:
 
-- Provision a staging namespace sized like the target.
-- Run the k6 read path at target concurrency and record p50/p95/p99, error rate, CPU, and memory.
-- Kill an API pod, a node, and the database; record recovery.
-- Roll back one release and verify data compatibility.
-- Publish results, including failures.
+- [ ] Staging environment sized like the intended production target.
+- [ ] k6 read path at target concurrency with published p50/p95/p99, error rate, CPU, and memory.
+- [ ] API pod, node, and database failure drills with measured recovery.
+- [ ] Rollback of the previous release across a schema change, with compatibility verified.
+- [ ] OpsPilot-schema PITR restore in staging.
+- [ ] Results published, including failures.
+
+Rehearsed locally, but not a staging certification:
+
+- A single-node 20-VU k6 read-path run passed every check (8,761 checks, 0% HTTP failures, p95
+  31.8 ms); see [`rehearsals.md`](rehearsals.md).
+- A digest-pinned rollout and `scripts/rollback.ps1` restored the previous revision with 2/2 pods
+  ready and login still working.
+- Logical dump/restore and the local WAL PITR drill are recorded in [`rehearsals.md`](rehearsals.md)
+  and [`evidence/ws3-pitr.md`](evidence/ws3-pitr.md).
 
 Acceptance test: published evidence for load, failover, rollback, and restore, with known limits.
+Not met: no staging environment sized like a target, no target-concurrency run, no node or database
+failover, and no rollback across a schema migration.
 
 ## WS7 — Security assurance (active)
 
@@ -301,7 +333,7 @@ These require accounts, money, or decisions outside the repository:
 | Managed PostgreSQL with PITR | WS3 | Blocked |
 | Managed Redis with HA | WS3 | Blocked |
 | Secret manager | WS4 | Blocked |
-| Alert receiver / paging service | WS5 | Blocked |
+| Alert receiver / paging service | WS5 | Blocked — local webhook delivery and resolution rehearsed; a real receiver is still required |
 | External penetration tester | WS7 | Blocked |
 
 ## Status discipline

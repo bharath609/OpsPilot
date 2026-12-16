@@ -472,9 +472,11 @@ modules/
   common/ organization/ identity/ audit/ notification/ sla/ ticketing/ knowledge/ assets/
 docs/
   architecture.md
+  alerting.md                   Severity, ownership, escalation, and runbook links
   download.md                   Public download and first-run guide
   production-readiness.md       Production workstreams, milestones, evidence
   project-report.md              Project report (Markdown; HTML/PDF alongside)
+  secrets.md                    Secret sources, rotation, SOPS/age path
   adr/                         Architecture decision records
   security/threat-model.md
   runbook.md
@@ -597,6 +599,8 @@ receiver, and staging test environment.
 - [API guide](docs/api.md)
 - [Threat model](docs/security/threat-model.md)
 - [Runbook](docs/runbook.md)
+- [Alerting and on-call](docs/alerting.md)
+- [Secret handling](docs/secrets.md)
 - [Public demo on a local workstation](docs/public-demo.md)
 - ADRs: [modular monolith](docs/adr/0001-modular-monolith.md) ·
   [tenant isolation](docs/adr/0002-shared-schema-tenant-isolation.md) ·
