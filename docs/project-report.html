@@ -103,7 +103,7 @@ tr { break-inside: avoid; }
 <body>
 <section class="cover"><h1>OpsPilot — Project Report</h1>
 <p><strong>A tenant-aware enterprise IT service management platform built as a modular monolith</strong></p>
-<p>Status as of <strong>14 December 2026</strong> · commit <code>dcb4ddb</code> · local Kubernetes deployment, public demo, OIDC federation validated against a local Keycloak realm with email-domain mapping, self-service unlink, break-glass recovery and step-up confirmation, and a TLS edge proxy with per-IP quotas and size limits</p></section>
+<p>Status as of <strong>16 December 2026</strong> · commit <code>cc84a0c</code> · local Kubernetes deployment, public demo, OIDC federation validated against a local Keycloak realm with email-domain mapping, self-service unlink, break-glass recovery and step-up confirmation, a TLS edge proxy with per-IP quotas and size limits, a tested PostgreSQL point-in-time restore drill, and alert runbooks with a rehearsed delivery path</p></section>
 <section class="toc"><h2>Contents</h2><div class="toc">
 <ul>
 <li><a href="#executive-summary">Executive summary</a></li>
@@ -151,12 +151,16 @@ of the engineering discipline around those features:</p>
   NetworkPolicy, ServiceMonitor, backup CronJob, preflight checks, digest pinning, rollback
   procedures, Prometheus/Grafana/Alertmanager assets, and CI that runs real PostgreSQL and Redis
   tests.</li>
+<li><strong>Recovery and operations are rehearsed, not assumed</strong>: WAL archiving plus <code>pg_basebackup</code>
+  restored a deleted row to a target timestamp locally; 13 alerts carry severity and runbook links,
+  and a synthetic alert plus its resolution reached a webhook receiver in about one second.</li>
 <li><strong>It runs for $0</strong>: a single jar locally, or two API replicas on Docker Desktop Kubernetes, with
   a free Tailscale Funnel for a stable public demo URL.</li>
 </ul>
 <p>The current public deployment is a <strong>demo</strong>, not a production service. There is no cloud
-infrastructure, WAF, managed PostgreSQL with point-in-time recovery, managed Redis HA, production
-OIDC identity provider onboarding, or on-call routing. Those gaps are documented rather than hidden.</p>
+infrastructure, WAF, managed PostgreSQL with point-in-time recovery (only a local drill), managed
+Redis HA, production OIDC identity provider onboarding, or on-call routing. Those gaps are documented
+rather than hidden.</p>
 <p><strong>One-line positioning:</strong> OpsPilot is a credible, self-hostable ITSM core and reference
 architecture for teams that value control, auditability, and low operating cost — not a
 feature-for-feature replacement for ServiceNow or Jira Service Management at enterprise scale.</p>
@@ -805,12 +809,20 @@ there is no separate frontend server or CDN to operate.</p>
 <td>nginx 1.30 TLS 1.2/1.3 in front of the compose API: per-IP request/connection quotas, 2 MB body and 8 KB header limits, HSTS, problem+json rejections</td>
 </tr>
 <tr>
+<td>Data durability</td>
+<td>Local PostgreSQL 16 WAL archiving, <code>pg_basebackup</code>, and a timestamp-target restore drill</td>
+</tr>
+<tr>
+<td>Secrets</td>
+<td>Environment variables, gitignored <code>.env</code>, and a tracked compose template; <code>prod</code> guard; SOPS/age path documented but not installed</td>
+</tr>
+<tr>
 <td>Public demo</td>
 <td>Tailscale Funnel (stable HTTPS) or Cloudflare quick tunnel (disposable fallback)</td>
 </tr>
 <tr>
 <td>Metrics / alerts</td>
-<td>Prometheus, Alertmanager, Grafana dashboard, SLO recording and burn-rate rules</td>
+<td>Prometheus, Alertmanager, Grafana dashboard, SLO recording and burn-rate rules; 13 alerts with severity and runbook links</td>
 </tr>
 <tr>
 <td>Load testing</td>
@@ -818,7 +830,7 @@ there is no separate frontend server or CDN to operate.</p>
 </tr>
 <tr>
 <td>CI</td>
-<td>GitHub Actions: JDK 21, Node 22, Maven verify, Playwright, Trivy image scan, compose smoke</td>
+<td>GitHub Actions: JDK 21, Node 22, Maven verify, Playwright, Trivy image scan, compose smoke, alert delivery drill</td>
 </tr>
 <tr>
 <td>Supply chain</td>
@@ -1089,9 +1101,10 @@ and upstream DDoS protection; the local certificate is self-signed.</p>
 </table>
 <p>The PostgreSQL and Redis suites use Testcontainers and skip automatically when Docker is
 unavailable. Playwright covers the primary browser flow: login, dashboard, tickets, audit, SLA, and
-knowledge. The edge proxy has a separate recorded drill, <code>scripts/edge-drill.py</code> (19 checks against
-the compose stack, <a href="evidence/ws2-edge.md"><code>evidence/ws2-edge.md</code></a>); it is not counted in the backend
-total.</p>
+knowledge. Three recorded drills sit outside the backend total: the edge proxy (<code>scripts/edge-drill.py</code>,
+19 checks), PostgreSQL PITR (<code>scripts/pitr-drill.py</code>, 12 checks), and alert delivery
+(<code>scripts/alert-drill.py</code>, 17 checks). They are evidence for their workstreams, not additional unit
+tests.</p>
 <h3 id="72-ci-pipeline">7.2 CI pipeline</h3>
 <p>GitHub Actions runs two jobs:</p>
 <ol>
@@ -1105,7 +1118,8 @@ total.</p>
    - Build the runtime image.
    - Scan with Trivy for HIGH/CRITICAL vulnerabilities.
    - Start the PostgreSQL compose stack.
-   - Verify the SPA, login, and dashboard report over HTTP.</li>
+   - Verify the SPA, login, and dashboard report over HTTP.
+   - Validate the alert rules and rehearse Alertmanager delivery with <code>scripts/alert-drill.py</code>.</li>
 </ol>
 <h3 id="73-observability">7.3 Observability</h3>
 <ul>
@@ -1169,6 +1183,12 @@ total.</p>
 </table>
 <p>SLO recording rules assume a 99.9% monthly availability objective and 1.5s p95 latency objective;
 these are starting points, not certified targets.</p>
+<p>Every alert carries a <code>severity</code> label and a <code>runbook_url</code> that resolves to a runbook subsection;
+severity, ownership, escalation, and response targets are defined in <a href="alerting.md"><code>alerting.md</code></a>.
+A recorded drill validated both rule files with <code>promtool</code>, the configuration with <code>amtool</code>, and
+delivered a synthetic critical alert plus its resolution to a disposable webhook in 1013 ms (17/17
+checks, <a href="evidence/ws5-alerting.md"><code>evidence/ws5-alerting.md</code></a>). The checked-in receiver still drops
+notifications, so this proves wiring, not on-call coverage.</p>
 <h3 id="74-kubernetes-and-production-shaped-deployment">7.4 Kubernetes and production-shaped deployment</h3>
 <p>The manifests include:</p>
 <ul>
@@ -1190,9 +1210,14 @@ managed Redis, DNS/TLS, secret manager, alert receiver, and staging validation.<
 <li><code>scripts/pin-image.ps1</code> resolves and pins an immutable image digest and waits for rollout.</li>
 <li><code>scripts/rollback.ps1</code> performs <code>kubectl rollout undo</code> and reports pods.</li>
 <li>PostgreSQL logical dump/restore was rehearsed into a disposable database.</li>
+<li>A local WAL-archive/base-backup drill restored a deleted row to a target timestamp and excluded
+  later writes (<a href="evidence/ws3-pitr.md"><code>evidence/ws3-pitr.md</code></a>); provider PITR and an app-schema
+  restore remain open.</li>
 <li>Flyway migrations are forward-only; destructive changes require a backup/PITR restore, not a
   rollback.</li>
-<li>Alerts were rehearsed through Prometheus → Alertmanager → a local webhook receiver.</li>
+<li>Alert delivery was rehearsed through the Alertmanager API to a webhook receiver, including the
+  resolved notification and the <code>runbook_url</code> annotation
+  (<a href="evidence/ws5-alerting.md"><code>evidence/ws5-alerting.md</code></a>).</li>
 </ul>
 <h3 id="76-current-deployment">7.6 Current deployment</h3>
 <table>
@@ -1286,8 +1311,9 @@ with PostgreSQL, or on Kubernetes. The current demo costs $0 and is reachable fr
 actually use it.”</p>
 <h4 id="9-transparency-about-limits">9. Transparency about limits</h4>
 <p>The README, threat model, and production checklist explicitly state what is missing or not yet
-production-grade: production OIDC onboarding, WAF, PITR, managed Redis HA, attachments, external
-consumers, capacity certification, and pen testing.</p>
+production-grade: production OIDC onboarding, WAF, provider PITR, managed Redis HA, a managed secret
+store, a real alert receiver, attachments, external consumers, capacity certification, and pen
+testing.</p>
 <p><strong>Why it is special:</strong> it makes the project trustworthy. There is no pretending that a local
 Kubernetes cluster is a production service.</p>
 <h3 id="82-comparison-with-other-options">8.2 Comparison with other options</h3>
@@ -1610,7 +1636,7 @@ addresses, or real credentials.</p>
 </tr>
 <tr>
 <td>Managed PostgreSQL PITR</td>
-<td><strong>Not done</strong>; logical dump/restore rehearsed</td>
+<td><strong>Rehearsed locally</strong>; a database-level WAL restore worked, provider PITR is not tested</td>
 </tr>
 <tr>
 <td>Managed Redis HA</td>
@@ -1634,7 +1660,11 @@ addresses, or real credentials.</p>
 </tr>
 <tr>
 <td>Real alert routing</td>
-<td><strong>Not done</strong>; local webhook rehearsal only</td>
+<td><strong>Rehearsed locally</strong>; 17-check delivery drill, but the checked-in receiver still drops notifications</td>
+</tr>
+<tr>
+<td>Secret handling</td>
+<td>Environment variables with a gitignored <code>.env</code>; no managed vault</td>
 </tr>
 <tr>
 <td>Capacity/failover certification</td>
@@ -1668,18 +1698,22 @@ addresses, or real credentials.</p>
 <li><strong>General API quotas exist only at the edge.</strong> The compose edge proxy enforces per-IP request and
   connection quotas plus size limits; the application itself limits only auth endpoints, and a
   multi-replica deployment needs a shared gateway or store.</li>
-<li><strong>No managed secrets vault in the current deployment.</strong> A Kubernetes secret is used locally; the
-  production manifest includes an External Secrets template.</li>
-<li><strong>No PostgreSQL PITR.</strong> A logical backup CronJob and restore procedure exist; provider PITR is a
-  production requirement.</li>
+<li><strong>No managed secrets vault in the current deployment.</strong> The compose and Kubernetes paths read
+  environment variables; <code>.env</code> is gitignored and <code>platform/docker/.env.example</code> holds placeholders.
+  The <code>prod</code> guard rejects development defaults. SOPS/age is documented as the encrypted-Git path but
+  is not installed, and the production manifest includes an External Secrets template.</li>
+<li><strong>No provider PITR.</strong> A local WAL-archive/base-backup drill restored a deleted row to a timestamp;
+  it proves the mechanics, not off-host durability, managed failover, or an app-schema restore.</li>
 <li><strong>No managed Redis HA.</strong> The in-cluster Redis is a single replica and non-persistent; the API
   falls back to per-instance counters if it is unavailable.</li>
 <li><strong>No capacity or failover certification.</strong> A local 20-VU read-path rehearsal passed; that is not a
   staging load test.</li>
 <li><strong>No external penetration test.</strong> The threat model is a lightweight STRIDE-style analysis, not a
   formal audit.</li>
-<li><strong>No real alert receiver.</strong> Alertmanager defaults to a drop receiver; a local webhook rehearsal
-  proves wiring, not on-call integration.</li>
+<li><strong>No real alert receiver.</strong> All 13 alerts carry severity and runbook links, and a synthetic alert
+  and its resolution reached a local webhook in a recorded drill. The checked-in Alertmanager
+  receiver still drops notifications; there is no rota, paging provider, or acknowledgement
+  tracking.</li>
 <li><strong>No production cloud environment.</strong> No registry, cluster, managed database, DNS/TLS, or secret
   manager has been provisioned.</li>
 </ul>
@@ -1699,12 +1733,12 @@ addresses, or real credentials.</p>
 <p>Before handling real users or data, the following are required:</p>
 <ol>
 <li>Production OIDC/SSO onboarding with a customer identity provider.</li>
-<li>Managed PostgreSQL with PITR and tested restore.</li>
+<li>Managed PostgreSQL with PITR and tested restore; a local database-level drill is recorded.</li>
 <li>Managed Redis with HA and authentication.</li>
-<li>Secrets from a secret manager.</li>
+<li>Secrets from a secret manager; environment variables and a gitignored <code>.env</code> are the current step.</li>
 <li>Public TLS/DNS/ingress and signature-based WAF/bot protection; the local edge uses a self-signed
    certificate and has no inspection rules.</li>
-<li>Real alert routing and an on-call escalation policy.</li>
+<li>Real alert routing and an on-call escalation policy; a local delivery drill is recorded.</li>
 <li>Staging load, failover, and rollback drills.</li>
 <li>External security review/penetration test.</li>
 <li>Data retention and privacy review.</li>
@@ -1716,12 +1750,12 @@ addresses, or real credentials.</p>
 <ul>
 <li>Production OIDC/SSO onboarding with a customer identity provider, plus an external authentication
   review.</li>
-<li>Managed PostgreSQL with PITR and a tested restore.</li>
+<li>Managed PostgreSQL with PITR and a tested restore; the local WAL/base-backup drill is done.</li>
 <li>Managed Redis HA with authentication and TLS.</li>
-<li>Secret manager integration and rotation.</li>
+<li>Secret manager integration and rotation; environment-variable sourcing and the <code>prod</code> guard are done.</li>
 <li>Public TLS/DNS/ingress plus signature-based WAF/bot protection; the local edge already enforces
   per-IP quotas and size limits.</li>
-<li>Real Alertmanager receiver and escalation policy.</li>
+<li>Real Alertmanager receiver and escalation policy; runbook links and a local delivery drill are done.</li>
 <li>Staging-sized load, failover, and rollback drills.</li>
 <li>External penetration test and remediation.</li>
 </ul>
@@ -1937,6 +1971,12 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\edge-cert.ps1
 docker compose -f platform/docker/compose.yaml --profile edge up -d --build
 python scripts\edge-drill.py
 
+# PostgreSQL point-in-time restore drill (disposable stack)
+python scripts\pitr-drill.py
+
+# Alert rule validation and delivery drill (disposable Alertmanager + webhook)
+python scripts\alert-drill.py
+
 # Start/refresh the stable public demo
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\stable-demo.ps1
 
@@ -1954,12 +1994,14 @@ modules/
   sla/ ticketing/ knowledge/ assets/
 docs/
   architecture.md  api.md  runbook.md  rehearsals.md  public-demo.md
+  alerting.md  secrets.md
   production-readiness.md  oidc-provider-checklist.md  download.md
   adr/                           Architecture decision records
   evidence/                      Recorded walkthroughs, drills, and test runs
   security/threat-model.md
 platform/
   docker/                        Dockerfile + compose
+  durability/                    PostgreSQL WAL archive and PITR restore stack
   edge/                          nginx TLS proxy template, limits, and drill notes
   keycloak/                      Local OIDC realm fixture (test only)
   k8s/                           Deployment, Redis, ingress, HPA, PDB, network policy
@@ -1969,13 +2011,13 @@ scripts/
   bootstrap-toolchain.ps1  env.ps1  build-all.ps1
   production-preflight.ps1  pin-image.ps1  rollback.ps1
   public-demo.ps1  stable-demo.ps1  package-release.ps1
-  edge-cert.ps1  edge-drill.py
+  edge-cert.ps1  edge-drill.py  pitr-drill.py  alert-drill.py
   break-glass-drill.py  oidc-walkthrough.py  build-report.py
-.github/workflows/ci.yml        Build, test, browser smoke, scan, compose verification
+.github/workflows/ci.yml        Build, test, browser smoke, scan, compose and alert drills
 </code></pre>
 <hr />
-<p><em>Report prepared from the repository at commit <code>69c6716</code>, the project documentation, and the
-verified local deployment on 9 December 2026. Code metrics are counts from the current working
+<p><em>Report prepared from the repository at commit <code>cc84a0c</code>, the project documentation, and the
+verified local deployment on 16 December 2026. Code metrics are counts from the current working
 tree and will change as the project evolves.</em></p></main>
 </body>
 </html>
