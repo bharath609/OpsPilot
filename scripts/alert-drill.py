@@ -126,6 +126,7 @@ def http_get_ok(url: str, timeout: float = 2.0) -> bool:
 
 RECEIVER_SOURCE = """\
 import json
+import os
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -141,6 +142,7 @@ class Handler(BaseHTTPRequestHandler):
         with open("/data/events.jsonl", "a", encoding="utf-8") as handle:
             handle.write(json.dumps({"received_at": time.time(), "payload": payload}) + "\\n")
             handle.flush()
+            os.chmod("/data/events.jsonl", 0o644)
         self.send_response(200)
         self.send_header("Content-Length", "2")
         self.end_headers()
@@ -286,15 +288,22 @@ def main() -> int:
     )
 
     tempdir = Path(tempfile.mkdtemp(prefix="opspilot-alert-drill-"))
+    # The Alertmanager image runs as nobody; a 0700 temp directory would make
+    # its mounted config unreadable on Linux. Windows bind mounts ignore this,
+    # so set the modes explicitly.
+    tempdir.chmod(0o755)
     receiver_events = tempdir / "events.jsonl"
     host_port = free_port()
     started = False
     network_created = False
 
     try:
-        (tempdir / "receiver.py").write_text(RECEIVER_SOURCE, encoding="utf-8")
+        receiver_script = tempdir / "receiver.py"
+        receiver_script.write_text(RECEIVER_SOURCE, encoding="utf-8")
+        receiver_script.chmod(0o644)
         webhook_url = "http://receiver:8088/alert"
-        (tempdir / "alertmanager.yml").write_text(
+        manager_config = tempdir / "alertmanager.yml"
+        manager_config.write_text(
             "global:\n"
             "  resolve_timeout: 1m\n"
             "route:\n"
@@ -310,6 +319,7 @@ def main() -> int:
             "        send_resolved: true\n",
             encoding="utf-8",
         )
+        manager_config.chmod(0o644)
 
         docker("network", "rm", NETWORK, timeout=30)
         created = docker("network", "create", NETWORK, timeout=60)
