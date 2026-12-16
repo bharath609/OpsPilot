@@ -53,6 +53,15 @@ management:
       show-details: never
       probes:
         enabled: true
+      group:
+        # Readiness tracks hard dependencies only. Redis is an optional shared
+        # rate-limit store: when it is unreachable the API falls back to
+        # per-instance counters and stays correct, so a Redis blip must not take
+        # every replica out of service. Redis health remains visible in the
+        # aggregate /actuator/health endpoint and through the
+        # OpsPilotRedisRateLimiterDegraded alert.
+        readiness:
+          include: readinessState,db
   health:
     redis:
       enabled: ${OPSPILOT_REDIS_HEALTH:false}
