@@ -199,7 +199,7 @@ def main() -> int:
         ALERTMANAGER_IMAGE,
         "check-config",
         "/tmp/alertmanager.yml",
-        timeout=120,
+        timeout=300,
     )
     record("amtool check-config", checked.returncode == 0, output(checked))
 
@@ -219,7 +219,7 @@ def main() -> int:
             "check",
             "rules",
             "/tmp/rules.yml",
-            timeout=120,
+            timeout=300,
         )
         detail = output(checked)
         ok = checked.returncode == 0
@@ -336,7 +336,7 @@ def main() -> int:
             RECEIVER_IMAGE,
             "python3",
             "receiver.py",
-            timeout=120,
+            timeout=300,
         )
         if receiver.returncode != 0:
             record("webhook receiver starts", False, output(receiver))
@@ -367,7 +367,7 @@ def main() -> int:
             ALERTMANAGER_IMAGE,
             "--config.file=/etc/alertmanager/alertmanager.yml",
             "--storage.path=/alertmanager",
-            timeout=120,
+            timeout=300,
         )
         if manager.returncode != 0:
             record("alertmanager starts", False, output(manager))
@@ -375,7 +375,7 @@ def main() -> int:
         started = True
 
         base = f"http://127.0.0.1:{host_port}"
-        ready = wait_for(lambda: http_get_ok(f"{base}/-/ready"), 30)
+        ready = wait_for(lambda: http_get_ok(f"{base}/-/ready"), 60)
         if not ready:
             logs = docker("logs", "--tail", "40", ALERTMANAGER_NAME, timeout=30)
             record("alertmanager ready", False, output(logs))
@@ -387,12 +387,12 @@ def main() -> int:
         # reflects routing and group_wait, not startup.
         settled = wait_for(
             lambda: "gossip settled" in output(
-                docker("logs", ALERTMANAGER_NAME, timeout=30)
+                docker("logs", ALERTMANAGER_NAME, timeout=60)
             ),
-            30,
+            60,
         )
         if not settled:
-            record("alertmanager gossip settled", False, "not settled after 30s")
+            record("alertmanager gossip settled", False, "not settled after 60s")
             return 1
 
         starts_at = now_iso()

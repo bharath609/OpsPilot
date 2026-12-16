@@ -159,5 +159,18 @@ jobs:
 
       - name: Validate alert rules and rehearse delivery
         run: |
-          python3 -m pip install --quiet pyyaml
-          python3 scripts/alert-drill.py --timeout 45
+          set -o pipefail
+          docker version
+          python3 --version
+          python3 -m venv /tmp/alert-drill-venv
+          /tmp/alert-drill-venv/bin/pip install --quiet pyyaml
+          /tmp/alert-drill-venv/bin/python scripts/alert-drill.py --timeout 45 2>&1 | tee /tmp/alert-drill.log
+
+      - name: Upload alert drill log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: alert-drill-log
+          path: /tmp/alert-drill.log
+          if-no-files-found: ignore
+          retention-days: 7
