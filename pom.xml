@@ -7,7 +7,7 @@
   <parent>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-parent</artifactId>
-    <version>4.2.0</version>
+    <version>4.2.1</version>
     <relativePath/>
   </parent>
 
@@ -34,12 +34,12 @@
   <properties>
     <java.version>21</java.version>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
-    <springdoc.version>3.2.1</springdoc.version>
+    <springdoc.version>3.3.0</springdoc.version>
     <jjwt.version>0.13.0</jjwt.version>
     <bouncycastle.version>1.87</bouncycastle.version>
     <!-- Kafka compression dependencies are not managed by the Boot BOM. -->
     <snappy-java.version>1.1.10.12</snappy-java.version>
-    <lz4-java.version>1.15.0</lz4-java.version>
+    <lz4-java.version>1.16.0</lz4-java.version>
     <!-- JJWT still uses Jackson 2; keep its transitive databind on the patched line. -->
     <jackson-2-bom.version>2.21.9</jackson-2-bom.version>
   </properties>
